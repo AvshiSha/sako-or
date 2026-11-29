@@ -17,46 +17,58 @@ export type PromoItem = {
 
 const DEFAULT_PROMOS: PromoItem[] = [
   {
-    // Kept short enough to set on ONE line at 320px, which is a layout
-    // constraint rather than a copy preference: this band has no ellipsis
-    // clamp by design (see the note further down), so a promo that wraps makes
-    // it 50px instead of 38px - and because the promos rotate, the band would
-    // then grow and shrink every 4s and walk the hero 12px down the page with
-    // it. Measured at 320/360/390: an earlier, longer draft wrapped at all
-    // three and scored 0.027 CLS on the homepage; this one is flat at 0. The
-    // BLACK WEEK copy below is 25 characters in Hebrew and 24 in English - no
-    // longer than the Winter 27 line it follows, which set on one line at all
-    // three widths, and well short of the 44-character Election line that was
-    // the longest the band ever carried.
+    // The standing free-delivery line, which is what the band carries between
+    // campaigns. It replaced the BLACK WEEK line when that campaign closed on
+    // 29 Nov 2026.
     //
-    // The wording deliberately mirrors the hero artwork, which says "Black
-    // Week", not "Black Friday", and names no discount - the band must not
-    // promise a percentage the campaign page does not show. If the campaign
-    // settles on a headline figure, this is the line to put it in.
+    // The threshold and the words are the customer-facing half of
+    // FREE_DELIVERY_THRESHOLD_ILS in lib/pricing.ts (300, against a
+    // DELIVERY_FEE_ILS of 30). It is written out rather than interpolated,
+    // because the Hebrew is approved marketing copy and not a template - but
+    // the two have to be changed together. Moving that constant without
+    // editing this line puts a promise on every page that the cart then
+    // contradicts.
     //
-    // "Last hours" is the closing-day line: the sale was extended by a day and
-    // now ends with the 28th (CAMPAIGN_END in PromoCountdown). The urgency is
-    // in words only - the actual time left is the clock on the band's second
-    // row, which is why this stays a fixed line and not a second countdown.
+    // Length: 43 characters in Hebrew, 53 in English, against the 25 of the
+    // BLACK WEEK line before it - the longest this band has carried. Measured
+    // in Chromium on the production build, at 2x, Hebrew: it sets on ONE line
+    // from 360px up (band 38px, as before) and wraps to two only at 320px,
+    // where the band becomes 50px and the hero starts 12px lower. From 768px
+    // up it is one line in the designed 26px. No horizontal overflow at 320,
+    // 360, 390, 414, 768, 1024 or 1440.
+    //
+    // That wrap costs no CLS, which is the only reason it is acceptable. The
+    // measured 0.027 on an earlier long draft came from ROTATION: two promos
+    // of different heights swapping every 4s grew and shrank the band and
+    // walked the hero down the page with it. This is the only promo in the
+    // list, so `items.length <= 1` skips the rotation interval entirely (see
+    // the effect below) and the height is whatever it is on first paint and
+    // then static. A second promo must not be added beside this one without
+    // either matching its line count or re-measuring.
     text: {
-      he: 'BLACK WEEK · שעות אחרונות',
-      en: 'BLACK WEEK · final hours',
+      he: 'משלוח חינם להזמנה מעל 300 ש"ח לכל חלקי הארץ',
+      en: 'Free delivery on orders over ₪300, anywhere in Israel',
     },
-    href: '/collection/campaign/black-friday',
-    icon: '🖤',
-    // Deliberately no countdownEnd. Black Week's clock is live, but it is
-    // PromoCountdown - the band's second row, see CAMPAIGN_END there (end of
-    // 28 Nov 2026, IST). Setting `countdownEnd` here too would print a second,
-    // smaller clock inside the ribbon itself, and - because this is the only
-    // promo and expireMode defaults to 'remove' - would delete the message
-    // from the band the moment it hit zero, leaving an empty black strip.
+    // Not a listing route, unlike every campaign line that has sat here: the
+    // claim is a delivery term, so it points at the page that states the terms
+    // in full rather than at a collection. ListingLink is still the right
+    // component - its prefetch={false} is a correctness fix for the listing
+    // routes and is simply harmless on a static page.
+    href: '/shipping-and-returns',
+    icon: '🚚',
+    // Deliberately no countdownEnd: this offer has no end date. It also must
+    // not have one - this is the only promo and expireMode defaults to
+    // 'remove', so a countdown reaching zero would delete the message and
+    // leave an empty black strip where the band was.
   },
-  // The old "New Drop" line lived here, parked for the Election Sale. It is not
-  // being restored: 'הדרופ החדש כבר כאן | NEW IN SAKO OR' and the Winter 27
-  // line above say the same thing and point at the same collection, so the band
-  // would rotate between two near-identical messages. One promo also means the
-  // rotation interval is skipped entirely (items.length <= 1), which is why
-  // this line is permanent rather than one of two.
+  // The old "New Drop" line lived here, parked for the Election Sale and still
+  // parked. It is not being restored alongside the delivery line above: one
+  // promo means the rotation interval is skipped entirely (items.length <= 1),
+  // so the band's height is settled on first paint. Bringing a second line back
+  // starts the 4s rotation, and the delivery line is long enough to wrap on a
+  // narrow phone - so the two would swap between a one-line and a two-line band
+  // and walk the hero down the page, which is the 0.027 CLS described above.
+  // Add one only with a line count that matches, or after re-measuring.
   // {
   //  {
   //   text: {
@@ -307,9 +319,11 @@ export default function PromoSection({
                       // so it is identical on screen. It is spelled because the
                       // band's vertical rhythm is measured off it: this row is
                       // min-h-[24px]/[26px], so the slack above and below the
-                      // headline is (24-18)/2 and (26-18)/2, and PromoCountdown
-                      // matches its own gaps to that. Left to inherit, a change
-                      // to the global line-height would silently unbalance the
+                      // headline is (24-18)/2 and (26-18)/2 - 10px on a phone,
+                      // 4px from sm up. Any second row added to this band takes
+                      // its own gaps from those two numbers, which is how the
+                      // rows stay evenly spaced. Left to inherit, a change to
+                      // the global line-height would silently unbalance the
                       // band instead of just resizing this row.
                       className="flex items-center justify-center gap-2 font-ploni text-[12px] font-bold leading-[18px] text-text-inverse"
                       initial={{ opacity: 0 }}

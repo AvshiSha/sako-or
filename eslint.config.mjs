@@ -53,6 +53,26 @@ const LISTING_LINK_REASON =
   "This is a bug fix, not a performance setting, and it will not show up in local dev.";
 
 const eslintConfig = [
+  /**
+   * Build and tooling output. Flat config ignores node_modules by default but
+   * nothing else, so without this `npm run lint` walks into `.next` and reports
+   * tens of thousands of errors in generated chunks - which makes the check
+   * useless after any `npm run build` and hides the handful of real findings in
+   * source. Must be an `ignores`-only entry: in flat config that is what makes
+   * it apply globally rather than to one config block.
+   */
+  {
+    ignores: [
+      ".next/**",
+      "out/**",
+      "build/**",
+      "coverage/**",
+      "playwright-report/**",
+      "test-results/**",
+      "next-env.d.ts",
+    ],
+  },
+
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   {
     rules: {

@@ -2922,13 +2922,83 @@ export const categoryService = {
         );
       }
 
+      // `path` is a denormalised slug chain ("women/shoes/pumps") written once at
+      // creation, and nothing used to keep it in step with the slug it was built
+      // from. Renaming a slug in the admin therefore left a path pointing at a
+      // URL that no longer resolves - which is how "Pumps" kept its old
+      // `women/shoes/high-heels`, and why product breadcrumbs and the sitemap
+      // both linked that category to an empty collection page.
+      //
+      // So recompute it here whenever the edit touches something the path is
+      // derived from, unless the caller passed an explicit `path` of its own.
+      let rebuiltPath: string | null = null;
+      const touchesPath = 'slug' in payload || 'parentId' in payload || 'level' in payload;
+      if (touchesPath && !('path' in payload)) {
+        const existing = await this.getCategoryById(id);
+        if (existing) {
+          const merged = { ...existing, ...payload } as Category;
+          const slugEn = typeof merged.slug === 'object' ? merged.slug?.en : merged.slug;
+          if (typeof slugEn === 'string' && slugEn.trim()) {
+            const nextPath = await this.generateCategoryPath({
+              name: merged.name,
+              slug: merged.slug,
+              level: merged.level,
+              parentId: merged.parentId,
+              isEnabled: merged.isEnabled,
+            } as Omit<Category, 'id' | 'createdAt' | 'updatedAt' | 'path' | 'sortOrder'>);
+            if (nextPath && nextPath !== existing.path) {
+              payload = { ...payload, path: nextPath };
+              rebuiltPath = nextPath;
+            }
+          }
+        }
+      }
+
       await updateDoc(docRef, {
         ...payload,
         updatedAt: new Date()
       });
+
+      // A moved or renamed category takes its whole subtree's paths with it.
+      // Best-effort: the category's own write has already landed, and failing
+      // the caller here would report the edit as rejected when it wasn't.
+      if (rebuiltPath) {
+        try {
+          await this.rebuildDescendantPaths(id, rebuiltPath);
+        } catch (error) {
+          console.error(`updateCategory(${id}): failed to rebuild descendant paths`, error);
+        }
+      }
     } catch (error) {
       console.error('Error updating category:', error);
       throw error;
+    }
+  },
+
+  /**
+   * Rewrite the stored `path` of every descendant of `parentId` so it hangs off
+   * `parentPath`. Only writes the documents whose path actually changed.
+   *
+   * Depth is bounded by the three-level category model, and the guard is here
+   * only so a malformed parentId cycle in the data can't spin forever.
+   */
+  async rebuildDescendantPaths(parentId: string, parentPath: string, depth = 0): Promise<void> {
+    if (depth > 5) return;
+
+    const children = await this.getSubCategories(parentId);
+    for (const child of children) {
+      if (!child.id || child.id === parentId) continue;
+      const slugEn = typeof child.slug === 'object' ? child.slug?.en : child.slug;
+      if (typeof slugEn !== 'string' || !slugEn.trim()) continue;
+
+      const nextPath = `${parentPath}/${slugEn}`;
+      if (child.path !== nextPath) {
+        await updateDoc(doc(db, 'categories', child.id), {
+          path: nextPath,
+          updatedAt: new Date(),
+        });
+      }
+      await this.rebuildDescendantPaths(child.id, nextPath, depth + 1);
     }
   },
 

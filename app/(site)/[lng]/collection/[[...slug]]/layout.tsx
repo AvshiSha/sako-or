@@ -4,7 +4,9 @@ export async function generateStaticParams() {
   // Generate static paths for common collection routes
   const categories = ['women', 'men'];
   const subcategories = ['shoes', 'accessories'];
-  const productTypes = ['high-heels', 'boots', 'oxford', 'sneakers', 'sandals', 'slippers', 'coats', 'bags'];
+  // `pumps`, not `high-heels`: that sub-category's slug was renamed and this list
+  // kept pre-rendering the old one, i.e. a path that resolves to no category.
+  const productTypes = ['pumps', 'boots', 'oxford', 'sneakers', 'sandals', 'slippers', 'coats', 'bags'];
   
   const paths: Array<{ lng: string; slug?: string[] }> = [];
   
@@ -32,7 +34,7 @@ export async function generateStaticParams() {
   // Add product type paths
   languages.forEach(lng => {
     productTypes.forEach(productType => {
-      if (['high-heels', 'boots', 'oxford', 'sneakers', 'sandals', 'slippers'].includes(productType)) {
+      if (['pumps', 'boots', 'oxford', 'sneakers', 'sandals', 'slippers'].includes(productType)) {
         paths.push({ lng, slug: ['women', 'shoes', productType] });
       } else {
         paths.push({ lng, slug: ['women', 'accessories', productType] });

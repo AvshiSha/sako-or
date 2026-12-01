@@ -1,7 +1,8 @@
 import 'server-only'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../prisma'
-import { lookupAccount, resolveAccountsByContact } from './account-lookup'
+import { lookupAccount, resolveAccountForOrder, resolveAccountsByContact } from './account-lookup'
+import { sendClubRegistrationReminder } from './club-reminder'
 import { notifyPointsUpdated } from './points-notification'
 
 /**
@@ -434,6 +435,95 @@ export async function awardPoints(params: {
       reason: notification.reason,
       error: notification.error,
     },
+  }
+}
+
+export type ClubReminderOutcome =
+  | {
+      ok: true
+      messageId?: string
+      mergeFields?: string
+      sentToPhone?: string
+    }
+  | { ok: false; reason: 'not_found' }
+  | { ok: false; reason: 'already_member'; message: string }
+  | { ok: false; reason: 'skipped' | 'failed'; message: string }
+
+/**
+ * Sends one reviewer the "join the club so we can give you your points" message.
+ *
+ * Membership is re-checked here rather than trusted from the client. The admin
+ * list is a snapshot — a customer can register between the page load and the click,
+ * which is precisely the behaviour this message is trying to cause — and sending a
+ * club-signup prompt to an existing member is the one outcome worth a round trip to
+ * avoid. It also means a crafted request cannot do what the disabled button will
+ * not.
+ *
+ * Nothing is written back to the review. There is no "reminder sent" column, so a
+ * second click sends a second message; the admin's own feedback (and WhatsApp) is
+ * the record. Worth knowing before assuming this is idempotent the way `awardPoints`
+ * is.
+ */
+export async function sendClubReminder(params: {
+  reviewId: string
+  adminEmail: string
+}): Promise<ClubReminderOutcome> {
+  const review = await prisma.review.findUnique({
+    where: { id: params.reviewId },
+    select: {
+      id: true,
+      orderId: true,
+      orderNumber: true,
+      order: { select: { customerName: true, customerPhone: true } },
+      user: { select: { firstName: true, phone: true, verifoneCustomerNo: true } },
+    },
+  })
+
+  if (!review) return { ok: false, reason: 'not_found' }
+
+  // Resolves guest checkouts by contact details too — ~91% of orders have no
+  // `userId`, so a direct relation check alone would report "not a member" for
+  // people who have had an account for months.
+  const account = await resolveAccountForOrder({ orderId: review.orderId })
+
+  // Same proxy for club membership the list uses: a Verifone customer number.
+  if (account.verifoneCustomerNo) {
+    return {
+      ok: false,
+      reason: 'already_member',
+      message: 'This customer is already a club member — their points can be credited directly.',
+    }
+  }
+
+  const firstName =
+    review.user?.firstName?.trim() || review.order.customerName?.trim().split(/\s+/)[0] || null
+
+  const result = await sendClubRegistrationReminder({
+    orderNumber: review.orderNumber,
+    firstName,
+    // The account's phone is E.164 and more current than the one typed at checkout;
+    // either format is normalised by the sender.
+    customerPhone: account.phone ?? review.user?.phone ?? review.order.customerPhone,
+  })
+
+  if (!result.ok) {
+    return {
+      ok: false,
+      reason: result.skipped ? 'skipped' : 'failed',
+      message: result.reason ?? result.error ?? 'Unknown error',
+    }
+  }
+
+  console.log('[ADMIN_REVIEW] Club registration reminder sent', {
+    orderNumber: review.orderNumber,
+    by: params.adminEmail,
+  })
+
+  return {
+    ok: true,
+    messageId: result.messageId,
+    mergeFields: result.mergeFields,
+    sentToPhone: result.sentToPhone,
   }
 }
 

@@ -216,8 +216,21 @@ function ReviewCard({ review, onChanged }: { review: Review; onChanged: () => vo
   const [open, setOpen] = useState(false)
   const [featuring, setFeaturing] = useState(false)
   const [featureError, setFeatureError] = useState<string | null>(null)
+  /**
+   * idle -> sending -> sent, and back to idle on failure so it can be retried.
+   * `sending` is what blocks a second click; `sent` keeps the button out of action
+   * afterwards, because a duplicate "please join the club" WhatsApp is the exact
+   * thing this button exists to stop happening by hand. A page reload clears it —
+   * nothing is stored server-side.
+   */
+  const [reminderState, setReminderState] = useState<'idle' | 'sending' | 'sent'>('idle')
+  const [reminderResult, setReminderResult] = useState<{ ok: boolean; text: string } | null>(null)
   const awarded = Boolean(review.pointsAwardedAt)
   const featured = Boolean(review.featuredAt)
+
+  // Inforu sends this one to a phone number only — see lib/reviews/club-reminder.ts
+  // for why it does not quietly fall back to email.
+  const hasPhone = Boolean(review.customerPhone?.trim())
 
   /**
    * A review is only worth featuring if the customer actually wrote something —
@@ -262,6 +275,47 @@ function ReviewCard({ review, onChanged }: { review: Review; onChanged: () => vo
       setFeatureError(error instanceof Error ? error.message : 'Request failed')
     } finally {
       setFeaturing(false)
+    }
+  }
+
+  /**
+   * Asks this reviewer to join the club, so her review points become creditable.
+   *
+   * Takes no body — the phone, first name and order number are read from the review
+   * server-side, along with a fresh club-membership check, so this cannot send a
+   * signup prompt to someone who registered since the page loaded.
+   */
+  async function sendClubReminder() {
+    if (!user || reminderState !== 'idle') return
+    setReminderState('sending')
+    setReminderResult(null)
+    try {
+      const headers = await getAdminAuthHeaders(user)
+      const response = await fetch(`/api/admin/reviews/${review.id}/club-reminder`, {
+        method: 'POST',
+        headers,
+      })
+      const data = await response.json().catch(() => null)
+
+      // Checked explicitly: without it a refusal (already a member, no phone, Inforu
+      // rejected the automation name) would look exactly like a successful send.
+      if (!response.ok || !data?.success) {
+        setReminderResult({ ok: false, text: data?.error ?? `Failed (${response.status})` })
+        setReminderState('idle')
+        return
+      }
+
+      setReminderResult({
+        ok: true,
+        text: `Sent${data.sentToPhone ? ` to ${data.sentToPhone}` : ''}`,
+      })
+      setReminderState('sent')
+    } catch (error) {
+      setReminderResult({
+        ok: false,
+        text: error instanceof Error ? error.message : 'Request failed',
+      })
+      setReminderState('idle')
     }
   }
 
@@ -343,6 +397,43 @@ function ReviewCard({ review, onChanged }: { review: Review; onChanged: () => vo
               Record points
             </button>
           )}
+
+          {/* Points for a review can only be credited to a club account, so for a
+              guest reviewer the whole follow-up is "ask her to join". This sends
+              that message — the one that used to be typed by hand in WhatsApp.
+
+              Stays visible for club members rather than disappearing, so the row
+              looks the same everywhere and the disabled state says why it is not
+              needed. */}
+          <button
+            onClick={sendClubReminder}
+            disabled={review.isClubMember || !hasPhone || reminderState !== 'idle'}
+            title={
+              review.isClubMember
+                ? 'Already a club member — their points can be credited directly.'
+                : !hasPhone
+                  ? 'No phone number on this order, so there is nowhere to send it.'
+                  : reminderState === 'sent'
+                    ? 'Already sent in this session. Reload the page to send again.'
+                    : 'Sends the WhatsApp/SMS asking this customer to join the club'
+            }
+            className={`${adminTheme.buttonSecondary} disabled:cursor-not-allowed disabled:opacity-40`}
+          >
+            {reminderState === 'sending'
+              ? 'Sending…'
+              : reminderState === 'sent'
+                ? 'Reminder sent ✓'
+                : 'Send club registration reminder'}
+          </button>
+          {reminderResult ? (
+            <p
+              className={`max-w-[16rem] text-xs ${
+                reminderResult.ok ? 'text-green-700' : 'text-red-700'
+              }`}
+            >
+              {reminderResult.text}
+            </p>
+          ) : null}
         </div>
       </div>
 

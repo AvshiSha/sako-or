@@ -59,6 +59,51 @@ export const CARE_INSTRUCTIONS_PRESETS: TextPreset[] = [
     text_he:
       'ניתן לנקות באמצעות מטלית לחה עם מעט סבון עדין. לאחר הניקוי יש להסיר שאריות סבון ולייבש באוויר. אין להשתמש באקונומיקה, אלכוהול או חומרים חזקים, ואין לייבש באמצעות מקור חום ישיר.',
   },
+  {
+    id: 'cotton',
+    label_en: 'Cotton',
+    label_he: 'כותנה',
+    text_en:
+      'Hand wash or machine wash on a delicate cycle in cold water with a mild detergent, or dry clean. Do not use bleach. Reshape the item while still damp and dry it flat, away from direct sunlight. Iron on low heat if needed.',
+    text_he:
+      'ניתן לכבס בכיבוס יד או בתוכנית עדינה במים קרים עם חומר ניקוי עדין, או לנקות בניקוי יבש. אין להשתמש באקונומיקה. יש ליישר את הפריט בעודו לח ולייבש בשטוח, הרחק משמש ישירה. במידת הצורך ניתן לגהץ בחום נמוך.',
+  },
+  {
+    id: 'silk',
+    label_en: 'Silk',
+    label_he: 'משי',
+    text_en:
+      'Dry cleaning is recommended. If washing by hand, use cold water and a detergent suitable for delicate fabrics, without rubbing or wringing. Do not use bleach or a tumble dryer. Dry flat in the shade and iron on the lowest heat setting, preferably through a cloth.',
+    text_he:
+      'מומלץ לנקות בניקוי יבש. בכיבוס יד יש להשתמש במים קרים ובחומר ניקוי המתאים לבדים עדינים, בלי לשפשף ובלי לסחוט. אין להשתמש באקונומיקה או במייבש כבישה. יש לייבש בשטוח ובצל ולגהץ בחום הנמוך ביותר, עדיף דרך מטלית.',
+  },
+  {
+    id: 'synthetic_fabric',
+    label_en: 'Synthetic Fabric',
+    label_he: 'בד סינתטי',
+    text_en:
+      'Hand wash or machine wash on a delicate cycle at up to 30°C with a mild detergent. Do not use bleach or fabric softener. Do not tumble dry; dry in the shade, away from a direct heat source. Iron on low heat only if needed, preferably through a cloth.',
+    text_he:
+      'ניתן לכבס בכיבוס יד או בתוכנית עדינה עד 30 מעלות עם חומר ניקוי עדין. אין להשתמש באקונומיקה או במרכך. אין לייבש במייבש כבישה; יש לייבש בצל והרחק ממקור חום ישיר. יש לגהץ בחום נמוך בלבד ובמידת הצורך, עדיף דרך מטלית.',
+  },
+  {
+    id: 'wool_cashmere',
+    label_en: 'Wool / Cashmere',
+    label_he: 'צמר / קשמיר',
+    text_en:
+      'Dry cleaning, or a gentle hand wash in cold water with a detergent suitable for wool, is recommended. Do not rub, wring or soak for a long time. Press out excess water in a towel, reshape the item and dry it flat in the shade. Store folded rather than hung, and remove pilling with a dedicated comb.',
+    text_he:
+      'מומלץ לנקות בניקוי יבש או בכיבוס יד עדין במים קרים עם חומר ניקוי המתאים לצמר. אין לשפשף, לסחוט או להשרות לאורך זמן. יש לספוג עודפי מים במגבת, ליישר את הפריט ולייבש בשטוח ובצל. מומלץ לאחסן מקופל ולא על קולב, ולהסיר כימומים באמצעות מסרק ייעודי.',
+  },
+  {
+    id: 'metal_charms',
+    label_en: 'Metal Charms & Hardware',
+    label_he: 'תליונים ואביזרי מתכת',
+    text_en:
+      'Wipe gently with a soft, dry cloth after use. Avoid contact with water, perfume, creams and cleaning products, which may damage the plating. Remove the item before showering, swimming or sport, and store it separately in a dry place to prevent scratches.',
+    text_he:
+      'יש לנגב בעדינות במטלית רכה ויבשה לאחר השימוש. יש להימנע ממגע עם מים, בושם, קרמים וחומרי ניקוי, שעלולים לפגוע בציפוי. מומלץ להסיר את הפריט לפני מקלחת, שחייה או פעילות ספורטיבית ולאחסן בנפרד במקום יבש כדי למנוע שריטות.',
+  },
 ]
 
 export const SIZING_RECOMMENDATION_PRESETS: TextPreset[] = [

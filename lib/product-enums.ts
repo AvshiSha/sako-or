@@ -121,6 +121,33 @@ export type UpperMaterial =
   | 'straw_raffia'
   | 'cork'
   | 'fur'
+  // Soft fabrics — scarves/wraps. Also valid on shoes and bags (a canvas
+  // sneaker, a cotton tote), so they are not gated to a field group.
+  | 'cotton'
+  | 'silk'
+  | 'wool'
+  | 'cashmere'
+  | 'linen'
+  | 'viscose'
+  | 'modal'
+  | 'polyester'
+  | 'acrylic_fiber'
+  | 'chiffon'
+  | 'satin'
+  | 'faux_fur'
+  // Hard materials — charms and other accessories.
+  | 'metal'
+  | 'brass'
+  | 'stainless_steel'
+  | 'zinc_alloy'
+  | 'enamel'
+  | 'resin'
+  | 'glass'
+  | 'crystal'
+  | 'faux_pearl'
+  | 'beads'
+  | 'wood'
+  | 'ceramic'
   | 'mixed_materials'
 
 export const UPPER_MATERIAL_OPTIONS: EnumOption<UpperMaterial>[] = [
@@ -145,6 +172,30 @@ export const UPPER_MATERIAL_OPTIONS: EnumOption<UpperMaterial>[] = [
   { value: 'straw_raffia', label_en: 'Straw / Raffia', label_he: 'קש / רפיה' },
   { value: 'cork', label_en: 'Cork', label_he: 'שעם' },
   { value: 'fur', label_en: 'Fur', label_he: 'פרווה' },
+  { value: 'cotton', label_en: 'Cotton', label_he: 'כותנה' },
+  { value: 'silk', label_en: 'Silk', label_he: 'משי' },
+  { value: 'wool', label_en: 'Wool', label_he: 'צמר' },
+  { value: 'cashmere', label_en: 'Cashmere', label_he: 'קשמיר' },
+  { value: 'linen', label_en: 'Linen', label_he: 'פשתן' },
+  { value: 'viscose', label_en: 'Viscose', label_he: 'ויסקוזה' },
+  { value: 'modal', label_en: 'Modal', label_he: 'מודאל' },
+  { value: 'polyester', label_en: 'Polyester', label_he: 'פוליאסטר' },
+  { value: 'acrylic_fiber', label_en: 'Acrylic', label_he: 'אקריל' },
+  { value: 'chiffon', label_en: 'Chiffon', label_he: 'שיפון' },
+  { value: 'satin', label_en: 'Satin', label_he: 'סאטן' },
+  { value: 'faux_fur', label_en: 'Faux Fur', label_he: 'פרווה סינתטית' },
+  { value: 'metal', label_en: 'Metal', label_he: 'מתכת' },
+  { value: 'brass', label_en: 'Brass', label_he: 'פליז' },
+  { value: 'stainless_steel', label_en: 'Stainless Steel', label_he: 'פלדת אל-חלד' },
+  { value: 'zinc_alloy', label_en: 'Zinc Alloy', label_he: 'סגסוגת אבץ' },
+  { value: 'enamel', label_en: 'Enamel', label_he: 'אמייל' },
+  { value: 'resin', label_en: 'Resin', label_he: 'רזין' },
+  { value: 'glass', label_en: 'Glass', label_he: 'זכוכית' },
+  { value: 'crystal', label_en: 'Crystal', label_he: 'קריסטל' },
+  { value: 'faux_pearl', label_en: 'Faux Pearl', label_he: 'פנינה מלאכותית' },
+  { value: 'beads', label_en: 'Beads', label_he: 'חרוזים' },
+  { value: 'wood', label_en: 'Wood', label_he: 'עץ' },
+  { value: 'ceramic', label_en: 'Ceramic', label_he: 'קרמיקה' },
   { value: 'mixed_materials', label_en: 'Mixed Materials', label_he: 'שילוב חומרים' },
 ]
 

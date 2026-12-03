@@ -1,6 +1,6 @@
 import {
-  getHomeBannerBagsImageUrl,
-  getHomeBannerLowBootsImageUrl,
+  getHomeBannerAccessoriesImageUrl,
+  getHomeBannerBootsImageUrl,
   getHomeBannerPlatformLoafersImageUrl,
 } from '@/lib/image-urls'
 
@@ -29,18 +29,25 @@ export const HOME_COLLECTION_BANNERS: HomeCollectionBanner[] = [
     image: getHomeBannerPlatformLoafersImageUrl(),
     cta: 'SHOP LOAFERS',
   },
+  // December 2026: these two moved up a level and across a section with the new
+  // artwork. `bags` -> `accessories`, because the shot is a bag styled with a
+  // scarf rather than a bag on its own, and `low-boots` -> `boots`, because the
+  // shot is a mid-calf boot and low-boots is the ankle-boot category. Both
+  // destinations are pre-rendered by the collection route's generateStaticParams
+  // ('accessories' is in its `subcategories`, 'boots' in its `productTypes`), so
+  // neither is a cold dynamic path.
   {
-    id: 'bags',
-    title: { en: 'Bags', he: 'תיקים' },
-    href: '/collection/women/accessories/bags',
-    image: getHomeBannerBagsImageUrl(),
-    cta: 'SHOP BAGS',
+    id: 'accessories',
+    title: { en: 'Accessories', he: 'אקססוריז' },
+    href: '/collection/women/accessories',
+    image: getHomeBannerAccessoriesImageUrl(),
+    cta: 'SHOP ACCESSORIES',
   },
   {
-    id: 'low-boots',
-    title: { en: 'Low Boots', he: 'מגפונים' },
-    href: '/collection/women/shoes/low-boots',
-    image: getHomeBannerLowBootsImageUrl(),
+    id: 'boots',
+    title: { en: 'Boots', he: 'מגפיים' },
+    href: '/collection/women/shoes/boots',
+    image: getHomeBannerBootsImageUrl(),
     cta: 'SHOP BOOTS',
   },
 ]

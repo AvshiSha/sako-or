@@ -23,6 +23,10 @@ const imageUrlMappings: Record<string, string> = {
   "/images/hero/winter-27-poster.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhero%2Fwinter-27-poster.webp?alt=media&token=36d5807f-cbb8-433b-8ee7-d6d86471ee51",
   "/images/hero/winter-27-poster-mobile.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhero%2Fwinter-27-poster-mobile.webp?alt=media&token=9e408445-d2eb-429b-a556-015000e60f4b",
   "/images/hero/winter-27-poster-desktop.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhero%2Fwinter-27-poster-desktop.webp?alt=media&token=d39ab5b5-8e0a-4aa8-9bce-5be0611e89fd",
+  // Hanukkah Sale hero posters: frame 0 of each new cut, decoded out of the
+  // exact MP4s above and re-encoded WebP (720x1280 / 2206x946).
+  "/images/hero/hanukkah-poster-mobile.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhero%2Fhanukkah-poster-mobile.webp?alt=media&token=5b1ddc14-0d08-4474-9275-18bd4aa0f398",
+  "/images/hero/hanukkah-poster-desktop.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhero%2Fhanukkah-poster-desktop.webp?alt=media&token=25d67e9a-a99d-462a-92ec-65e33bc8af53",
   "/images/hero/election-mobile.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhero%2FElection%2FElection_sale_mobile.webp?alt=media&token=f9ffa373-ede9-4c04-9b5d-f0837ae0d621",
   "/images/hero/main-hero.jpg": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fsummer_Sale_2026_fix_mobile.webp?alt=media&token=35f144d2-4cd8-479b-a2ac-c42cd6d6cf36",
   "/images/hero/bags-hero-poster.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fbags_image_hero_mobile.webp?alt=media&token=d55a6e62-028f-4793-988e-65aa54d63536",
@@ -46,18 +50,44 @@ const videoUrlMappings: Record<string, string> = {
   "/videos/sako-or-desktop.mp4": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/videos%2FSAKO_OR_EDITION.mp4?alt=media&token=84b2745c-0008-4c91-9c88-ea251489954c",
   "/videos/hero3-desktop.mp4": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/videos%2FSAKO_SALES_DESKTOP.mp4?alt=media&token=7b109db9-67f6-47c8-b8cd-99c072f68a02",
   "/videos/hero3-mobile.mp4": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/videos%2Fthird_section_new.mp4?alt=media&token=a049aaf7-08de-43be-ba86-1e4251ae6e53",
-  // "Winter 27" homepage hero. Mobile is 1080x1920 (9:16), desktop 1920x1080
-  // (16:9); HomeHero's aspect-ratio boxes are built from these numbers.
+  // "Hanukkah Sale" homepage hero, December 2026. Mobile is 720x1280 H.264/avc1
+  // (exactly 9:16, 5.0s), desktop 2206x946 H.264/avc1 High (2.33:1, 9.0s).
+  // HomeHero's aspect-ratio boxes are built from these numbers.
   //
-  // These are the *_faststart cuts, not the originals the campaign shipped as.
-  // The delivered files carried `moov` last (ftyp free mdat moov), so a browser
-  // had to range-request the tail before it could decode a single frame. These
-  // are the same files with `moov` moved in front of `mdat` and the stco chunk
-  // offsets rebased - a pure remux, verified frame-identical to the originals,
-  // same byte count, nothing re-encoded. The originals are still in the bucket
-  // under their old names if these ever need to be rolled back.
-  "/videos/home-hero-mobile.mp4": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/videos%2Ffirst_hero_home%2FNov_vid_1_mobile_faststart.mp4?alt=media&token=04ab879c-d531-4916-b6c5-2bb9956dd690",
-  "/videos/home-hero-desktop.mp4": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/videos%2Ffirst_hero_home%2FNov_vid_1_desktop_faststart.mp4?alt=media&token=0e9a6f23-49b5-48c2-bffc-e0a8e8c96cc6",
+  // These are the reworked cuts, NOT the files the campaign delivered. Both
+  // originals are still in the bucket under their delivered names
+  // (Hanukkah_sale_hero_mobile_1.mp4, Hanukkah_sale_hero_desktop_2.mp4) if this
+  // ever needs rolling back. Two problems were fixed:
+  //
+  // 1. The delivered desktop cut was HEVC/hvc1 Main 10, which a browser with no
+  //    platform HEVC decoder cannot play at all - measured, stock Chromium
+  //    returned "" from canPlayType and the element failed with
+  //    DEMUXER_ERROR_NO_SUPPORTED_STREAMS, so those viewers sat on the poster
+  //    for the whole visit. Chrome on a machine with an HEVC decoder played it,
+  //    which is exactly why this was easy to miss. Re-encoded to H.264 High
+  //    8-bit, which every browser decodes; verified playing in the same stock
+  //    Chromium that used to fail.
+  //
+  //    The source is 10-bit and H.264 10-bit is not browser-safe, so the depth
+  //    reduction is unavoidable. A flat beige wall is the worst case for that -
+  //    it bands - so the conversion dithers (zscale d=error_diffusion) and the
+  //    encode runs no-dct-decimate so x264 cannot throw away the small DCT
+  //    coefficients that ARE the dither. Measured against the 10-bit original:
+  //    VMAF 97.55, where a mathematically LOSSLESS 8-bit encode scores 98.35 -
+  //    i.e. nearly all the remaining gap is the bit depth, not the encode.
+  //    PSNR 52.7dB, mean per-pixel luma error 1.16/255. Do not re-encode this
+  //    from the H.264 file; go back to the 10-bit original.
+  //
+  // 2. Both delivered files carried `moov` LAST, so a browser had to
+  //    range-request the tail before it could decode a frame. Both are now
+  //    faststart (verified in the bytes Firebase actually serves). The mobile
+  //    one was already H.264, so it is a pure `-c copy` remux - its video
+  //    bitstream is byte-identical to the delivered file, MD5-checked.
+  //
+  // At 2.29MB the desktop cut is smaller than the 2.49MB Winter 27 one this
+  // slot carried a month ago, so this is not a weight regression.
+  "/videos/home-hero-mobile.mp4": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/videos%2Ffirst_hero_home%2FHanukkah_sale_hero_mobile_1_faststart.mp4?alt=media&token=3db19b15-436c-446a-b138-38434bcf5fd8",
+  "/videos/home-hero-desktop.mp4": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/videos%2Ffirst_hero_home%2FHanukkah_sale_hero_desktop_2_h264_faststart.mp4?alt=media&token=2caf94e9-45ac-4b7b-a8ce-daacbb944e45",
 };
 
 /**
@@ -180,6 +210,12 @@ export function getHomeHeroDesktopVideoUrl(): string {
  * object-cover kept only the middle ~36% of its height - a headless crop that
  * then jump-cut to the video's wide opening shot. The posters below are the
  * videos' own first frames instead.
+ *
+ * Still Winter 27 as of the December 2026 Hanukkah hero swap: the share card
+ * and the hero are now different campaigns. Left alone rather than guessed at,
+ * because this is the one image that represents the whole site off-site and
+ * there is no Hanukkah key art in the bucket to point it at - the hero cuts are
+ * 9:16 and 2.33:1, neither of which crops into a social card sensibly.
  */
 export function getWinter27PosterUrl(): string {
   return getImageUrl("/images/hero/winter-27-poster.webp");
@@ -187,19 +223,30 @@ export function getWinter27PosterUrl(): string {
 
 /**
  * Hero video posters: frame 0 of each cut, decoded from the exact MP4s that
- * ship and re-encoded as WebP (~51KB each, native 1080x1920 / 1920x1080).
+ * ship and re-encoded as WebP (56KB/45KB, native 720x1280 / 2206x946).
  *
  * Being the first frame is the whole point - the poster and the first thing the
  * decoder paints are the same picture, so the handover is invisible rather than
  * a cut between two different images. Re-export these whenever the MP4s change
- * or the two will drift apart.
+ * or the two will drift apart. These are the Hanukkah Sale cuts' frames; the
+ * Winter 27 pair they replace is still in the bucket under its own names.
+ *
+ * Named for the slot rather than the campaign, deliberately: the Winter 27
+ * naming meant the next swap could not repoint these without a rename, and the
+ * one getter below that really is campaign key art kept getting confused with
+ * them.
+ *
+ * These were exported from the delivered HEVC desktop cut, before it was
+ * re-encoded to H.264. Re-checked against frame 0 of the file that actually
+ * ships: mean luma difference 0.83/255, so the poster-to-video handover is
+ * still invisible and they did not need re-exporting.
  */
-export function getWinter27MobilePosterUrl(): string {
-  return getImageUrl("/images/hero/winter-27-poster-mobile.webp");
+export function getHomeHeroMobilePosterUrl(): string {
+  return getImageUrl("/images/hero/hanukkah-poster-mobile.webp");
 }
 
-export function getWinter27DesktopPosterUrl(): string {
-  return getImageUrl("/images/hero/winter-27-poster-desktop.webp");
+export function getHomeHeroDesktopPosterUrl(): string {
+  return getImageUrl("/images/hero/hanukkah-poster-desktop.webp");
 }
 
 /**
@@ -266,23 +313,28 @@ export function getHomeCollectionMenImageUrl(): string {
  * images/home_collections/ and carry their own access tokens, so there is no
  * local path to map from.
  *
- * November 2026 refresh. The three *_nov_1 cuts match the aspect ratios of the
- * artwork they replace - 1792x2400 (0.747) for the tall slot, 2048x1376 (1.488)
- * for the two wide ones - so they drop into ShopByCollection's existing
- * aspect-[390/544] lg:aspect-[863/1149] and aspect-[3/2] lg:aspect-[863/574]
- * boxes with the same object-cover crop as before. Positions, headings, CTAs
- * and hrefs are untouched in lib/home-collections.ts.
+ * December 2026 refresh, and the first one that moves the categories as well as
+ * the artwork: the two wide slots are now Boots and Accessories, where they were
+ * Low Boots and Bags. See lib/home-collections.ts for the hrefs and headings.
+ *
+ * Measured off the delivered files: 1755x2633 (0.667) for the tall slot,
+ * 2633x1755 (1.500) for the two wide ones. The wide pair is now an exact match
+ * for the aspect-[3/2] lg:aspect-[863/574] box, so object-cover crops nothing.
+ * The tall cut is slightly narrower than its aspect-[390/544] lg:aspect-[863/1149]
+ * box, so object-cover trims ~3.7% off the top and bottom on mobile and ~6.3% on
+ * desktop - checked against the artwork, which has clear headroom above the
+ * model and floor below her, so neither edge reaches the subject.
  */
 export function getHomeBannerPlatformLoafersImageUrl(): string {
-  return "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhome_collections%2Flaofers_nov_1.webp?alt=media&token=68c7147e-f0d4-4de2-ad38-0ba66a2a7b63";
+  return "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhome_collections%2FJR_collection_banner_1.webp?alt=media&token=f481efa2-268f-4353-8e89-6bb6a7f39f47";
 }
 
-export function getHomeBannerBagsImageUrl(): string {
-  return "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhome_collections%2Fbags_nov_1.webp?alt=media&token=eba96599-7a59-4065-8407-434d2272b586";
+export function getHomeBannerAccessoriesImageUrl(): string {
+  return "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhome_collections%2Fbags_collection_1_1.webp?alt=media&token=7a8b5bef-33c5-443e-96aa-65cbdf5c17bc";
 }
 
-export function getHomeBannerLowBootsImageUrl(): string {
-  return "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhome_collections%2Flow_boots_nov_1.webp?alt=media&token=f4061246-1b3f-447f-ba20-85642f4510c7";
+export function getHomeBannerBootsImageUrl(): string {
+  return "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhome_collections%2Fboots_collection_1.webp?alt=media&token=3eb3fb20-73e3-4a4a-a30a-835bacc494d0";
 }
 
 /**

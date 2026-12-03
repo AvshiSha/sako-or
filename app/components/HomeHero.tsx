@@ -6,9 +6,9 @@
 import ListingLink from '@/app/components/ListingLink'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  getWinter27DesktopPosterUrl,
+  getHomeHeroDesktopPosterUrl,
   getHomeHeroDesktopVideoUrl,
-  getWinter27MobilePosterUrl,
+  getHomeHeroMobilePosterUrl,
   getHomeHeroMobileVideoUrl,
 } from '@/lib/image-urls'
 import { getOptimizedRemoteImageUrl } from '@/lib/optimized-image-url'
@@ -17,39 +17,44 @@ interface HomeHeroProps {
   lng: 'en' | 'he'
 }
 
-/** Native dimensions of the "Winter 27" hero MP4s, read off the files: the
- * mobile cut is 1080x1920 (exactly 9:16, 13.1s) and the desktop cut is
- * 1920x1080 (exactly 16:9, 14.1s). The aspect-ratio boxes below are built from
- * these numbers.
+/** Native dimensions of the "Hanukkah Sale" hero MP4s, read off the files: the
+ * mobile cut is 720x1280 (exactly 9:16, 5.0s) and the desktop cut is 2206x946
+ * (2.33:1, 9.0s). The aspect-ratio boxes below are built from these numbers.
  *
- * Mobile uses the native 9:16, so object-cover crops nothing at all.
+ * Mobile uses the native 9:16, so object-cover crops nothing at all. It is a
+ * 720p cut where the Winter 27 one was 1080p, so on a 3x phone it is being
+ * upscaled - visibly softer than the hero that came before it, and worth asking
+ * for a 1080x1920 export next time.
  *
- * Desktop deliberately does NOT use the native 16:9. A 16:9 box is 810px tall
- * at a 1440px viewport - taller than the fold - so it keeps the 2/1 banner this
- * hero slot has used since the previous video hero. object-cover then trims
- * ~5.5% off the top and bottom and nothing off the sides, which is safe for
- * this footage: the "SAKO OR | WINTER 27" lockup is at the left edge and sits
- * vertically centred for the whole 14s, so a vertical crop cannot reach it.
- * Switching to zero-crop is a one-liner - make the box aspect-[16/9].
+ * Desktop deliberately does NOT use the native 2.33:1. That box would be 618px
+ * tall at a 1440px viewport, noticeably shorter than the 2/1 banner this hero
+ * slot has used since the first video hero, so it keeps 2/1. object-cover then
+ * trims ~7.1% off each side and nothing off the top or bottom, which is safe
+ * for this footage: the "HANUKKAH SALE" lockup and the menorah both sit near
+ * the horizontal centre for the whole 9s, nowhere near either edge. Switching
+ * to zero-crop is a one-liner - make the box aspect-[2206/946].
  *
- * Restored after Black Week 2026 (29 Nov), which replaced this hero with a pair
- * of stills for eleven days. 2/1 was kept on the way back in rather than
- * switched to the native 16:9: the fold is the same fold it was, and the crop
- * this box takes is the crop the footage was framed for. Those stills are still
- * in Firebase Storage under images/hero/black-friday/, but their URL mappings
- * and getters were removed from lib/image-urls with the campaign - recover the
- * mappings from git history rather than rebuilding those URLs by hand. */
-const DESKTOP_HERO_VIDEO_WIDTH = 1920
-const DESKTOP_HERO_VIDEO_HEIGHT = 1080
-const MOBILE_HERO_VIDEO_WIDTH = 1080
-const MOBILE_HERO_VIDEO_HEIGHT = 1920
+ * Replaced the Winter 27 pair in December 2026. Those cuts are still in Firebase
+ * Storage under videos/first_hero_home/Nov_vid_1_*_faststart.mp4, and their URL
+ * mappings are in git history rather than rebuilt by hand. */
+const DESKTOP_HERO_VIDEO_WIDTH = 2206
+const DESKTOP_HERO_VIDEO_HEIGHT = 946
+const MOBILE_HERO_VIDEO_WIDTH = 720
+const MOBILE_HERO_VIDEO_HEIGHT = 1280
 
 /** Poster widths per breakpoint. Every one is in next.config's `deviceSizes`
- * and the quality is one of its `qualities`; the optimizer 400s on anything
- * else. Capped at each poster's own native width so nothing is upscaled. */
+ * ([640, 750, 828, 1080, 1200, 1920, 2048, 3840]) and the quality is one of its
+ * `qualities`; the optimizer 400s on anything else.
+ *
+ * Both lists shrank with the December 2026 cuts, because both posters are
+ * frame 0 of their MP4 and those MP4s are smaller than the Winter 27 pair.
+ * The mobile poster is natively 720 wide, so the old 828 and 1080 entries would
+ * have been pure upscale of a 720px source - deviceSizes has no 720, so this
+ * caps at 750, a deliberate 4% upscale that beats under-serving a 2x phone at
+ * 640. 2048 is new on desktop and is still inside the 2206px native width. */
 const POSTER_QUALITY = 85
-const DESKTOP_POSTER_WIDTHS = [1200, 1920] as const
-const MOBILE_POSTER_WIDTHS = [640, 828, 1080] as const
+const DESKTOP_POSTER_WIDTHS = [1200, 1920, 2048] as const
+const MOBILE_POSTER_WIDTHS = [640, 750] as const
 
 function posterSrcSet(src: string, widths: readonly number[]): string {
   return widths
@@ -159,8 +164,8 @@ function HomeHeroVideo({
 export default function HomeHero({ lng }: HomeHeroProps) {
   const desktopVideoSrc = getHomeHeroDesktopVideoUrl()
   const mobileVideoSrc = getHomeHeroMobileVideoUrl()
-  const desktopPosterSrc = getWinter27DesktopPosterUrl()
-  const mobilePosterSrc = getWinter27MobilePosterUrl()
+  const desktopPosterSrc = getHomeHeroDesktopPosterUrl()
+  const mobilePosterSrc = getHomeHeroMobilePosterUrl()
 
   // Lifted out of HomeHeroVideo because the poster is a sibling of both cuts
   // rather than a child of either. Only the on-breakpoint cut is ever played,
@@ -168,8 +173,13 @@ export default function HomeHero({ lng }: HomeHeroProps) {
   const [isPlaying, setIsPlaying] = useState(false)
   const handlePlaying = useCallback(() => setIsPlaying(true), [])
 
+  // Names what is on screen, which is the "HANUKKAH SALE" lockup in both cuts.
+  // The href below still points at the `new-collection` campaign by decision -
+  // the link target and the artwork are allowed to differ, but the accessible
+  // name has to match what a sighted visitor is looking at, and it was still
+  // announcing Winter 27 after the artwork changed.
   const ariaLabel =
-    lng === 'he' ? 'קולקציית החורף של SAKO OR 27' : 'SAKO OR Winter 27'
+    lng === 'he' ? 'מבצע חנוכה של SAKO OR' : 'SAKO OR Hanukkah Sale'
 
   return (
     <ListingLink
@@ -178,12 +188,12 @@ export default function HomeHero({ lng }: HomeHeroProps) {
       aria-label={ariaLabel}
     >
       {/* Only visible for the moment before the poster decodes, but still worth
-       * matching: both cuts are shot on a mid-grey studio set (sampled: walls
-       * around #a5afb8, vignetted edges around #6f6e7a). Not the bg-black the
-       * previous video hero used - these cuts are light, and black flashed -
-       * and not the near-white the Election Sale stills used, which flashed
-       * just as hard the other way. */}
-      <div className="absolute inset-0 bg-[#8a8992]">
+       * matching: both Hanukkah cuts are shot on a warm beige set, nowhere near
+       * the mid-grey the Winter 27 pair was lit on. Sampled off frame 0 of each
+       * cut - mobile averages #9a7d65 (median #947256), desktop #8d7056 (median
+       * #8c6f54) - so this is the value that splits the two. The old #8a8992
+       * would now flash cool grey against warm tan. */}
+      <div className="absolute inset-0 bg-[#937456]">
         <div className="absolute inset-0 hidden md:block">
           <HomeHeroVideo
             videoSrc={desktopVideoSrc}

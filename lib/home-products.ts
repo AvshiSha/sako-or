@@ -15,20 +15,39 @@ function serializeProducts(products: Product[]): Product[] {
   return products.map((product) => serializeFirestoreValue(product))
 }
 
+/**
+ * Home "best sellers" carousel, in display order - fetchProductsBySkus returns
+ * them in exactly this sequence.
+ *
+ * Note that a SKU which does not resolve is dropped **silently**: the fetch
+ * only pushes a product when the lookup hits, and the query additionally
+ * requires isEnabled == true and isDeleted == false. A typo here does not throw
+ * and does not log, it just shortens the carousel. Verify new SKUs against
+ * Firestore before shipping them rather than trusting the list.
+ *
+ * December 2026 refresh. All 16 below were checked against Firestore on the day
+ * they went in: every one enabled, non-deleted, in stock and carrying images.
+ */
 export const BEST_SELLER_SKUS: string[] = [
-   '5121-1291',
-   '5124-3304',
-   '5127-6825',
-   '5121-2615',
-   '5129-8611',
-   '5127-9680',
-   '5122-2077',
-   '5104-0080',
-   '5103-0005',
-   '5103-0072',
-   '5103-0070',
-   '5129-2801',
-   '5129-7831'
+  '5129-4006',
+  '5103-0310',
+  '5129-2233',
+  '5129-0228',
+  '5105-0002',
+  '5124-5317',
+  '5129-2801',
+  // These two came through as 5125-9688 and 5124-8041, neither of which exists
+  // - no product carries a 5125- prefix at all. Corrected to the confirmed
+  // products, both one digit off in the prefix.
+  '5124-9688',
+  '5122-8041',
+  '5129-6272',
+  '5124-1695',
+  '5124-2616',
+  '5124-6700',
+  '5124-1395',
+  '5124-0267',
+  '5124-6261',
 ]
 
 export const BOGO_PAIR_SKUS: string[] = [

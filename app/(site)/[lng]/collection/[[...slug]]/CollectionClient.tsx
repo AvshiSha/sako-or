@@ -232,6 +232,13 @@ interface CollectionClientProps {
   categoryPath: string | undefined;
   selectedCategory: string;
   selectedSubcategory: string | null;
+  /**
+   * The page's H1, already localized and composed by the server from the
+   * category's Firestore name (lib/collection-heading.ts). Empty on search.
+   * It used to be built here as `Sako's {slug} Collection`, which put an
+   * English heading — and a capitalized URL slug — on every Hebrew page.
+   */
+  collectionHeading?: string;
   lng: string;
   searchQuery?: string;
   searchTotal?: number;
@@ -257,6 +264,7 @@ export default function CollectionClient({
   categoryPath,
   selectedCategory,
   selectedSubcategory,
+  collectionHeading,
   lng,
   searchQuery,
   searchTotal,
@@ -914,32 +922,17 @@ export default function CollectionClient({
   const collectionLevel = slug ? slug.length : 0; // 0 = all/main, 1 = level 0, 2 = level 1, 3+ = level 2+
   const showSubSubCategoryFilter = collectionLevel <= 2; // Show only on level 0 and level 1 pages
 
-  // Helper function to get translated category/subcategory name
-  const getTranslatedName = (category: string | undefined, subcategory?: string | null) => {
-    // If search query exists, show search results title instead
-    if (searchQuery) {
-      return '';
-    }
-
-    if (subcategory) {
-      const subCategoryCapitalized = subcategory.charAt(0).toUpperCase() + subcategory.slice(1);
-      return subCategoryCapitalized;
-    }
-
-    if (!category) {
-      return lng === 'he' ? 'כל המוצרים' : 'All Products';
-    }
-
-    if (category === 'women') {
-      return 'Women';
-    }
-    if (category === 'men') {
-      return 'Men';
-    }
-    const categoryKey = category.toLowerCase();
-    const translatedCategory = t.categoriesList[categoryKey as keyof typeof t.categoriesList];
-    return translatedCategory || category.charAt(0).toUpperCase() + category.slice(1);
-  };
+  /**
+   * The page's H1.
+   *
+   * On a category page this is whatever the server composed from the category's
+   * Firestore name — Hebrew on /he, English on /en. A search view gets the query
+   * instead: it used to fall through the old English template with an empty name
+   * and render the literal "Sako's  Collection", double space included.
+   */
+  const pageHeading = searchQuery
+    ? (lng === 'he' ? `תוצאות חיפוש: "${searchQuery}"` : `Search results: "${searchQuery}"`)
+    : (collectionHeading?.trim() || t.allProducts);
 
   // Collection price bounds (full range for slider) — needed when parsing URL price params.
   const collectionPriceBounds = useMemo(() => {
@@ -1956,8 +1949,14 @@ export default function CollectionClient({
                 hero. This one is kept for orientation and SEO, so it is set in the
                 design system's own section-heading treatment instead of Poppins:
                 Ploni Black at the same 32/48 step the carousel headers use. */}
-            <h1 className="text-center font-ploni text-[32px] font-black leading-[32px] text-text-primary lg:text-[48px] lg:leading-[48px]">
-              Sako's {getTranslatedName(selectedCategory, selectedSubcategory)} Collection
+            {/* dir="auto" so a Hebrew heading sets itself RTL and an English one
+                LTR, whichever locale the page is in - the quoted search query in
+                particular can be either. */}
+            <h1
+              dir="auto"
+              className="text-center font-ploni text-[32px] font-black leading-[32px] text-text-primary lg:text-[48px] lg:leading-[48px]"
+            >
+              {pageHeading}
             </h1>
           </div>
 
@@ -2019,24 +2018,16 @@ export default function CollectionClient({
         {/* Search Results Label */}
         {searchQuery && (
           <div className={cn("mb-6 w-full", COLLECTION_INSET)}>
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold text-gray-900">
-                  {lng === 'he' 
-                    ? `תוצאות עבור: "${searchQuery}"`
-                    : `Results for: "${searchQuery}"`
-                  }
-                </h2>
-                {totalProducts !== undefined && (
-                  <p className="text-sm text-gray-500 mt-1">
-                    {lng === 'he'
-                      ? `נמצאו ${totalProducts} תוצאות`
-                      : `${totalProducts} result${totalProducts !== 1 ? 's' : ''} found`
-                    }
-                  </p>
-                )}
-              </div>
-            </div>
+            {/* The query itself is the H1 above now, so this is the count alone -
+                it was a second heading saying the same thing. */}
+            {totalProducts !== undefined && (
+              <p className="text-center text-sm text-gray-500">
+                {lng === 'he'
+                  ? `נמצאו ${totalProducts} תוצאות`
+                  : `${totalProducts} result${totalProducts !== 1 ? 's' : ''} found`
+                }
+              </p>
+            )}
           </div>
         )}
 

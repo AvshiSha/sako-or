@@ -188,6 +188,14 @@ export interface Category {
   sortOrder: number; // For ordering within the same level
   path: string; // Full path like "women/shoes/heels"
   contentTitle?: LocalizedString;
+  /**
+   * The visible H1 of the collection page. Optional: when it is unset the
+   * heading is composed from `name` by lib/collection-heading.ts, which is
+   * right for most categories ("מגפיים לנשים") and merely adequate for a few
+   * ("תיקים לנשים" for both the accessories and the outlet bags pages). Set it
+   * where the composed heading is not the phrase the page should rank for.
+   */
+  pageHeading?: LocalizedString;
   seoTitle?: LocalizedString;
   seoDescription?: LocalizedString;
   seoContent?: LocalizedString;

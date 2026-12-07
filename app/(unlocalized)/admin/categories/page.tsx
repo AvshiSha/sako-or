@@ -62,6 +62,8 @@ function CategoriesPage() {
     level: 0,
     parentId: '',
     isEnabled: true,
+    pageHeadingEn: '',
+    pageHeadingHe: '',
     contentTitleEn: '',
     contentTitleHe: '',
     seoTitleEn: '',
@@ -439,6 +441,15 @@ function CategoriesPage() {
         categoryData.parentId = formData.parentId
       }
 
+      if (formData.pageHeadingEn.trim() || formData.pageHeadingHe.trim()) {
+        categoryData.pageHeading = {
+          en: formData.pageHeadingEn.trim(),
+          he: formData.pageHeadingHe.trim(),
+        }
+      } else if (isEdit) {
+        categoryData.pageHeading = deleteField()
+      }
+
       const contentTitleEn = cleanupCmsHtml(formData.contentTitleEn)
       const contentTitleHe = cleanupCmsHtml(formData.contentTitleHe)
       if (!isCmsHtmlEmpty(contentTitleEn) || !isCmsHtmlEmpty(contentTitleHe)) {
@@ -543,6 +554,8 @@ function CategoriesPage() {
       level: 0,
       parentId: '',
       isEnabled: true,
+      pageHeadingEn: '',
+      pageHeadingHe: '',
       contentTitleEn: '',
       contentTitleHe: '',
       seoTitleEn: '',
@@ -570,6 +583,8 @@ function CategoriesPage() {
       level: category.level,
       parentId: category.parentId || '',
       isEnabled: category.isEnabled,
+      pageHeadingEn: category.pageHeading?.en || '',
+      pageHeadingHe: category.pageHeading?.he || '',
       contentTitleEn: normalizeInlineFieldHtml(category.contentTitle?.en || ''),
       contentTitleHe: normalizeInlineFieldHtml(category.contentTitle?.he || ''),
       seoTitleEn: category.seoTitle?.en || '',
@@ -580,6 +595,7 @@ function CategoriesPage() {
       seoContentHe: cleanupCmsHtml(category.seoContent?.he || ''),
     })
     setSeoSectionOpen(Boolean(
+      category.pageHeading?.en || category.pageHeading?.he ||
       category.contentTitle?.en || category.contentTitle?.he ||
       category.seoTitle?.en || category.seoTitle?.he ||
       category.seoContent?.en || category.seoContent?.he
@@ -600,6 +616,8 @@ function CategoriesPage() {
       level: parentCategory.level + 1,
       parentId: parentCategory.id!,
       isEnabled: true,
+      pageHeadingEn: '',
+      pageHeadingHe: '',
       contentTitleEn: '',
       contentTitleHe: '',
       seoTitleEn: '',
@@ -1232,6 +1250,30 @@ function CategoriesPage() {
                           {tab === 'en' ? 'English' : 'Hebrew'}
                         </button>
                       ))}
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Page Heading / H1 ({seoActiveTab.toUpperCase()})
+                      </label>
+                      <input
+                        type="text"
+                        value={seoActiveTab === 'en' ? formData.pageHeadingEn : formData.pageHeadingHe}
+                        onChange={(e) =>
+                          handleInputChange(
+                            seoActiveTab === 'en' ? 'pageHeadingEn' : 'pageHeadingHe',
+                            e.target.value
+                          )
+                        }
+                        dir={seoActiveTab === 'he' ? 'rtl' : 'ltr'}
+                        className="w-full px-3 py-2 border text-gray-700 border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        placeholder="Leave empty to build it from the Collection Name"
+                      />
+                      <p className="mt-1 text-xs text-gray-500">
+                        The big heading at the top of the collection page, and the fallback for the SEO Title.
+                        Left empty it is composed from the Collection Name — e.g. &quot;נעליים&quot; under Women becomes
+                        &quot;נעליים לנשים&quot;. Set it where you want a different phrase, such as &quot;נעלי נשים&quot;.
+                      </p>
                     </div>
 
                     <div>

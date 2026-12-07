@@ -1,9 +1,13 @@
-import { getCollectionProducts, categoryService, VariantItem } from "@/lib/firebase";
+import { getCollectionProducts, categoryService, VariantItem, type Category } from "@/lib/firebase";
 import { getCachedCategoryIdsFromPath, getCachedCategoryById } from "@/lib/server/cached-category-data";
 import { getCollectionProductsUpToPage } from "@/lib/collectionPageMerge";
 import CollectionClient from "./CollectionClient";
 import { searchProducts } from "@/lib/search-products";
 import { buildMetadata, buildAbsoluteUrl } from "@/lib/seo";
+import {
+  buildCollectionHeading,
+  buildCollectionDescriptionFallback,
+} from "@/lib/collection-heading";
 import { cmsHtmlToPlainText } from '@/lib/cms-html-cleanup';
 import type { Metadata } from 'next';
 import { languages } from '@/i18n/settings';
@@ -47,6 +51,58 @@ interface CollectionPageProps {
     slug?: string[];
   }>;
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}
+
+/**
+ * The localized H1 for a collection path, plus a hook for the resolved category
+ * document so a caller that also needs its SEO fields does not re-walk the tree.
+ *
+ * generateMetadata and the page body both want the heading — the <title> and
+ * the H1 have to agree, and Google asks that they do — and both already resolve
+ * the same category. getCached* dedupes the Firestore reads per request, so the
+ * second call costs nothing.
+ */
+async function resolveCollectionHeading(
+  categoryPath: string | undefined,
+  locale: 'en' | 'he',
+  onCategory?: (category: Category) => void
+): Promise<string> {
+  if (!categoryPath) return buildCollectionHeading({ locale });
+
+  try {
+    const categoryIdsResult = await getCachedCategoryIdsFromPath(categoryPath, locale);
+    const ids = categoryIdsResult?.categoryIds ?? [];
+    const targetCategoryId = ids[ids.length - 1];
+    if (!targetCategoryId) return buildCollectionHeading({ locale });
+
+    const category = await getCachedCategoryById(targetCategoryId);
+    if (!category) return buildCollectionHeading({ locale });
+
+    onCategory?.(category);
+
+    // Only needed when the parent qualifies the child (the outlet sub-tree);
+    // fetched unconditionally at depth because getCachedCategoryById is
+    // per-request memoized and the parent is already in cache from the walk.
+    let parentName: string | undefined;
+    if (ids.length >= 2) {
+      const parent = await getCachedCategoryById(ids[ids.length - 2]);
+      parentName = parent?.name?.[locale] || parent?.name?.en;
+    }
+
+    return buildCollectionHeading({
+      locale,
+      categoryName: category.name?.[locale] || category.name?.en,
+      // The stored path, not the URL: it is the department ("women"/"men") that
+      // decides whether the heading needs to say who the page is for.
+      categoryPath: category.path || categoryPath,
+      level: category.level,
+      parentName,
+      override: category.pageHeading?.[locale],
+    });
+  } catch (error) {
+    console.error('Error resolving collection heading:', error);
+    return buildCollectionHeading({ locale });
+  }
 }
 
 // Generate metadata for collection pages
@@ -121,52 +177,32 @@ export async function generateMetadata({
   }
 
   // Get category information
-  let categoryName = locale === 'he' ? 'כל המוצרים' : 'All Products';
-  let categoryDescription = locale === 'he'
-    ? 'גלה את כל המוצרים שלנו - נעליים, תיקים ואביזרי אופנה באיכות גבוהה'
-    : 'Discover all our products - shoes, bags, and fashion accessories of the highest quality';
   let categoryImage: string | undefined;
   let categorySeoTitle: string | undefined;
+  // Authored copy only. An empty value here means "nobody wrote one", which is
+  // answered below with a heading-specific fallback rather than with the one
+  // site-wide sentence 20 Hebrew collection URLs used to share.
+  let authoredDescription: string | undefined;
 
-  if (categoryPath) {
-    try {
-      // Get category IDs from path
-      const categoryIdsResult = await getCachedCategoryIdsFromPath(categoryPath, locale);
+  const heading = await resolveCollectionHeading(categoryPath, locale, (category) => {
+    // No cross-locale fallback on either field. Today every category that has
+    // copy in one language has it in Hebrew, so `|| .en` never fires; the day a
+    // category is written in English first, the composed heading below is a
+    // better Hebrew title than an English one, and the fallback description is
+    // a better Hebrew description than an English one.
+    categorySeoTitle = category.seoTitle?.[locale];
+    authoredDescription = category.seoDescription?.[locale] || category.description?.[locale];
+    categoryImage = category.image;
+  });
 
-      if (categoryIdsResult && categoryIdsResult.categoryIds.length > 0) {
-        // Get the deepest category (target level)
-        const targetCategoryId = categoryIdsResult.categoryIds[categoryIdsResult.categoryIds.length - 1];
-        const category = await getCachedCategoryById(targetCategoryId);
-
-        if (category) {
-          categoryName = category.name[locale] || category.name.en || categoryName;
-          categorySeoTitle = category.seoTitle?.[locale] || category.seoTitle?.en;
-
-          // If we are on a level-2 category page, prepend the parent (level-1) category name.
-          // Example: women/shoes/boots -> "Shoes Boots" (localized)
-          if (categoryIdsResult.targetLevel === 2 && categoryIdsResult.categoryIds.length >= 2) {
-            const parentCategoryId = categoryIdsResult.categoryIds[1];
-            const parentCategory = await getCachedCategoryById(parentCategoryId);
-            if (parentCategory) {
-              const parentName = parentCategory.name[locale] || parentCategory.name.en;
-              if (parentName) {
-                categoryName = `${parentName} ${categoryName}`.trim();
-              }
-            }
-          }
-
-          categoryDescription = category.seoDescription?.[locale] ||
-            category.description?.[locale] ||
-            category.description?.en ||
-            categoryDescription;
-          categoryImage = category.image;
-        }
-      }
-    } catch (error) {
-      console.error('Error fetching category for metadata:', error);
-      // Fall back to default values
-    }
-  }
+  // The root listing keeps its own hand-written copy; every category falls back
+  // to one built from its heading, so the set stays unique and in-locale.
+  const rootDescription = locale === 'he'
+    ? 'גלה את כל המוצרים שלנו - נעליים, תיקים ואביזרי אופנה באיכות גבוהה'
+    : 'Discover all our products - shoes, bags, and fashion accessories of the highest quality';
+  const categoryDescription =
+    authoredDescription?.trim() ||
+    (categoryPath ? buildCollectionDescriptionFallback(heading, locale) : rootDescription);
 
   // Build base URL with category path
   const baseUrl = `/${lng}/collection${categoryPath ? `/${categoryPath}` : ''}`;
@@ -175,16 +211,20 @@ export async function generateMetadata({
   const queryString = page > 1 ? `?page=${page}` : '';
   const url = `${baseUrl}${queryString}`;
 
-  const baseTitle = cmsHtmlToPlainText(categorySeoTitle || '') || `${categoryName} | SAKO-OR`;
+  // The heading is the title's fallback, so the <title> Google is offered and
+  // the H1 it reads say the same thing. It also replaces the old parent-prefix
+  // concatenation, which produced "אקססוריז חגורות" — and produced it
+  // identically for the women's and the men's belts pages, because a parent
+  // name carries no audience and the heading does.
+  const authoredTitle = cmsHtmlToPlainText(categorySeoTitle || '').trim();
+  const baseTitle = authoredTitle || `${heading} | SAKO-OR`;
 
   // Page 2+ must say so in the title. Duplicate titles are otherwise not
   // allowed anywhere on the site, and a paginated series is the single
   // exception - but only when the page number is actually appended. Without
   // it, every page of a category ships byte-identical metadata.
   const pageSuffix = page > 1 ? (locale === 'he' ? ` – עמוד ${page}` : ` – Page ${page}`) : '';
-  const title = pageSuffix
-    ? `${cmsHtmlToPlainText(categorySeoTitle || '') || categoryName}${pageSuffix}`
-    : baseTitle;
+  const title = pageSuffix ? `${authoredTitle || heading}${pageSuffix}` : baseTitle;
   const description = categoryDescription;
 
   // Build alternate locales with page param
@@ -354,6 +394,14 @@ export default async function CollectionSlugPage({
   // did not resolve to a real category.
   let gridBanners: CollectionBanner[] = [];
 
+  // The H1 is resolved here rather than in the client: it is the same string
+  // generateMetadata puts in the <title>, it comes from the category's Firestore
+  // name in the page's own language, and it has to be in the server-rendered
+  // HTML for a crawler that never runs the component.
+  const collectionHeading = searchQuery
+    ? ''
+    : await resolveCollectionHeading(categoryPath, lng as 'en' | 'he');
+
   if (!searchQuery && categoryPath) {
     try {
       const locale = lng as 'en' | 'he';
@@ -388,6 +436,7 @@ export default async function CollectionSlugPage({
       categoryPath={searchQuery ? undefined : categoryPath}
       selectedCategory={searchQuery ? "All Products" : selectedCategory}
       selectedSubcategory={searchQuery ? null : selectedSubcategory}
+      collectionHeading={collectionHeading}
       lng={lng}
       searchQuery={searchQuery}
       searchTotal={searchQuery ? searchTotal : collectionTotal}

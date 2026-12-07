@@ -410,14 +410,11 @@ export default async function CollectionSlugPage({
         const targetId = categoryIdsResult.categoryIds[categoryIdsResult.categoryIds.length - 1];
         const targetCategory = await getCachedCategoryById(targetId);
         if (targetCategory) {
-          categorySeoContentTitle =
-            targetCategory.contentTitle?.[locale] ||
-            targetCategory.contentTitle?.en ||
-            undefined;
-          categorySeoContentHtml =
-            targetCategory.seoContent?.[locale] ||
-            targetCategory.seoContent?.en ||
-            undefined;
+          // No cross-locale fallback: a Hebrew page must never render the
+          // English guide, and vice versa. An empty slot renders no section,
+          // which is the correct outcome until someone authors that language.
+          categorySeoContentTitle = targetCategory.contentTitle?.[locale] || undefined;
+          categorySeoContentHtml = targetCategory.seoContent?.[locale] || undefined;
         }
         gridBanners = await getCategoryGridBanners(targetId);
       }

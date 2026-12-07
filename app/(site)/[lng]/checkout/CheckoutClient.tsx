@@ -61,6 +61,7 @@ import {
   trackAddShippingInfo,
   trackAddPaymentInfo
 } from '@/lib/dataLayer'
+import { buildCatalogFeedId } from '@/lib/catalog-feed-id'
 import { setFacebookPixelAdvancedMatching } from '@/lib/facebookPixel'
 import { normalizeIsraelPhoneInput, formatIsraelE164ToLocalDigits } from '@/lib/phone'
 import type { CheckoutFormData } from '@/app/types/checkout'
@@ -276,7 +277,11 @@ export default function CheckoutClient({ recommendations = [] }: CheckoutClientP
     appliedCoupons,
     isBogoActive,
     bogoDiscountAmount,
-    isValidatingStock
+    isValidatingStock,
+    // Only read so `checkout_started` can wait until the order's real total is
+    // known — see the begin_checkout effect below.
+    couponLoading,
+    pointsLoading
   } = pricing
 
   useEffect(() => {
@@ -301,6 +306,9 @@ export default function CheckoutClient({ recommendations = [] }: CheckoutClientP
       purchasableItems.map(item => ({
         name: item.name[language] || 'Unknown Product',
         id: item.sku,
+        // GA4 has always reported the bare SKU here. The catalogue feed is one
+        // row per colour, so the ad platforms get the feed id instead.
+        catalogId: buildCatalogFeedId(item.sku, item.color),
         price: item.salePrice || item.price,
         brand: undefined,
         categories: undefined,
@@ -320,16 +328,34 @@ export default function CheckoutClient({ recommendations = [] }: CheckoutClientP
   useEffect(() => {
     if (checkoutItems.length === 0) return
 
+    /**
+     * Hold until the order is actually priced.
+     *
+     * `checkoutItems` settles as soon as the stock check answers, but coupons,
+     * the loyalty balance and the automatic BOGO deal are each a separate
+     * round trip behind that. Firing on the items alone reported `finalTotal`
+     * as the undiscounted subtotal on any order carrying a promotion — fine
+     * for GA4, which has always sent the sum of the lines, but the OpenAI
+     * event-level `amount` is documented as the value of the whole action and
+     * has to be the figure the shopper is about to be charged.
+     *
+     * Only the gate waits. The fire itself is still keyed on the item
+     * signature alone, so a later coupon, points or address change is the same
+     * checkout attempt and does not report a second `checkout_started` —
+     * neither do rerenders or moving between steps.
+     */
+    if (isValidatingStock || couponLoading || pointsLoading) return
+
     const signature = JSON.stringify(checkoutItems)
     if (beginCheckoutSignatureRef.current === signature) return
 
     try {
-      trackBeginCheckout(checkoutItems, 'ILS')
+      trackBeginCheckout(checkoutItems, 'ILS', { value: finalTotal })
       beginCheckoutSignatureRef.current = signature
     } catch (dataLayerError) {
       console.warn('Data layer tracking error:', dataLayerError)
     }
-  }, [checkoutItems])
+  }, [checkoutItems, isValidatingStock, couponLoading, pointsLoading, finalTotal])
 
   // Carry the cart's delivery choice over. Once, on mount: it previously also
   // ran whenever the account's email resolved, which put the choice back to

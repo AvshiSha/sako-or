@@ -7,6 +7,7 @@ import Image from 'next/image'
 import { useCart } from '../hooks/useCart'
 import { useToast } from './Toast'
 import { trackAddToCart as trackAddToCartEvent } from '@/lib/dataLayer'
+import { buildCatalogFeedId } from '@/lib/catalog-feed-id'
 import { getColorName } from '@/lib/colors'
 
 interface Product {
@@ -105,6 +106,10 @@ export default function AddToCartModal({ isOpen, onClose, product, lng }: AddToC
           [{
             name: itemName,
             id: itemId,
+            // `selectedColor` comes from `product.colors`, which on this shape
+            // holds colour slugs (the `colorVariants` keys), so it matches the
+            // feed's colour segment.
+            catalogId: buildCatalogFeedId(product!.sku, selectedColor),
             price: price,
             brand: product!.brand,
             categories: categories,

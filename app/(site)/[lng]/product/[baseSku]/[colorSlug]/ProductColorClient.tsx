@@ -37,6 +37,7 @@ const SECONDARY_ACTION_BUTTON =
   'flex h-[44px] flex-1 items-center justify-center gap-2 border border-border-default font-ploni text-[12px] text-text-primary transition-colors hover:bg-sako-gray-200'
 
 import { trackViewItem, trackAddToCart as trackAddToCartEvent } from '@/lib/dataLayer'
+import { buildCatalogFeedId } from '@/lib/catalog-feed-id'
 import { getColorName } from '@/lib/colors'
 import { ProductImageCarousel } from '@/app/components/ProductImageCarousel'
 import { buildFavoriteKey } from '@/lib/favorites'
@@ -556,6 +557,10 @@ export default function ProductColorClient({
         [{
           name: itemName,
           id: variantItemId,
+          // The feed row for this colour. `variantItemId` carries the size too,
+          // which no catalogue row has, so the ad platforms get the feed id and
+          // GA4 keeps the id it has always reported.
+          catalogId: buildCatalogFeedId(baseSku, colorSlug),
           price: currentPrice,
           brand: product.brand,
           categories: categories,

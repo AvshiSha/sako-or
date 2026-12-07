@@ -140,6 +140,11 @@ export interface PaymentStatusResponse {
     createdAt: string;
     orderItems: Array<{
       productName: string;
+      /** Base SKU, as stored on OrderItem (no colour or size suffix). */
+      productSku?: string | null;
+      /** Colour slug for this line — the feed's colour segment. */
+      colorName?: string | null;
+      size?: string | null;
       quantity: number;
       price: number;
       total: number;

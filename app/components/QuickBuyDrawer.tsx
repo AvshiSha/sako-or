@@ -14,6 +14,7 @@ import { useCart } from '@/app/hooks/useCart'
 import { useToast } from '@/app/components/Toast'
 import QuantityStepper from '@/app/components/QuantityStepper'
 import { trackAddToCart as trackAddToCartEvent } from '@/lib/dataLayer'
+import { buildCatalogFeedId } from '@/lib/catalog-feed-id'
 import { getColorName } from '@/lib/colors'
 import { buildFavoriteKey } from '@/lib/favorites'
 import {
@@ -206,6 +207,9 @@ export default function QuickBuyDrawer({ isOpen, onClose, product, language = 'e
           [{
             name: productName || 'Unknown Product',
             id: sku,
+            // GA4 reports the bare SKU from this surface; the feed row is
+            // per colour, so the ad platforms get that instead.
+            catalogId: buildCatalogFeedId(sku, activeVariant.colorSlug),
             price: currentPrice,
             brand: product.brand,
             categories: categories,

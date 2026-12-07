@@ -5,6 +5,12 @@ import { PaymentStatus, PaymentStatusResponse } from '../types/checkout';
 import Link from 'next/link';
 import { trackPurchase } from '@/lib/dataLayer';
 import { hasPurchaseBeenTracked, markPurchaseTracked } from '@/lib/purchase-tracking-guard';
+import { buildCatalogFeedId } from '@/lib/catalog-feed-id';
+import { trackOpenAiOrderCreated } from '@/lib/openaiPixel';
+import {
+  hasOpenAiOrderBeenTracked,
+  markOpenAiOrderTracked,
+} from '@/lib/openai-tracking-guard';
 
 interface PaymentResultProps {
   lpid: string;
@@ -86,8 +92,14 @@ export default function PaymentResult({
     }
 
     // Shared with the /Success page: either component can report the same order, and
-    // this one is reachable again after a reload.
-    if (hasPurchaseBeenTracked(paymentData.order.orderNumber)) {
+    // this one is reachable again after a reload. Each integration keeps its own
+    // record — the OpenAI Pixel waits on measurement consent, so it is only
+    // marked once its event was genuinely dispatched.
+    const orderNumber = paymentData.order.orderNumber;
+    const alreadyReportedToMeta = hasPurchaseBeenTracked(orderNumber);
+    const alreadyReportedToOpenAi = hasOpenAiOrderBeenTracked(orderNumber);
+
+    if (alreadyReportedToMeta && alreadyReportedToOpenAi) {
       hasTrackedPurchase.current = true;
       return;
     }
@@ -97,26 +109,45 @@ export default function PaymentResult({
         paymentData.order.orderItems?.length > 0
           ? paymentData.order.orderItems.map((item, index) => ({
               name: item.productName || 'Order Item',
-              id: `${paymentData.order.orderNumber}-${index + 1}`,
+              id: `${orderNumber}-${index + 1}`,
+              // GA4's id here is a positional line label, which matches no
+              // catalogue row; the feed id is built from the stored SKU and
+              // colour instead.
+              catalogId: buildCatalogFeedId(item.productSku, item.colorName),
               price: item.price,
               quantity: item.quantity,
             }))
           : [
               {
                 name: 'Order',
-                id: paymentData.order.orderNumber,
+                id: orderNumber,
                 price: paymentData.order.total,
                 quantity: 1,
               },
             ];
 
-      markPurchaseTracked(paymentData.order.orderNumber);
+      // Reached only once `status === 'success'`, which this component polls
+      // `/api/payments/by-low-profile-id` for — i.e. the order row's own
+      // `paymentStatus`, not a redirect URL. `order.total` is the final
+      // confirmed charge, delivery fee included and VAT already inside the
+      // per-unit prices.
+      if (!alreadyReportedToOpenAi) {
+        const openAiSent = trackOpenAiOrderCreated(orderNumber, items, {
+          currency: paymentData.order.currency || 'ILS',
+          value: paymentData.order.total,
+        });
+        if (openAiSent) markOpenAiOrderTracked(orderNumber);
+      }
 
-      trackPurchase(paymentData.order.orderNumber, items, {
-        currency: paymentData.order.currency || 'ILS',
-        value: paymentData.order.total,
-        affiliation: 'Sako Online Store',
-      });
+      if (!alreadyReportedToMeta) {
+        markPurchaseTracked(orderNumber);
+
+        trackPurchase(orderNumber, items, {
+          currency: paymentData.order.currency || 'ILS',
+          value: paymentData.order.total,
+          affiliation: 'Sako Online Store',
+        });
+      }
 
       hasTrackedPurchase.current = true;
     } catch (trackingError) {

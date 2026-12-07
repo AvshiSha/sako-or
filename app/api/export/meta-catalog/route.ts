@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { productService, type Product } from '@/lib/firebase'
+import { buildCatalogFeedId } from '@/lib/catalog-feed-id'
 
 function csvEscape(value: unknown): string {
   if (value === null || value === undefined) return ''
@@ -76,7 +77,12 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      const id = `${sku}-${colorSlug}`
+      // Shared with the conversion events the storefront sends, so a feed row
+      // and the `contents[].id` reported against it cannot drift apart. The
+      // helper's output is byte-identical to the `${sku}-${colorSlug}` this
+      // line used to build for any normalized slug, which is every slug the
+      // admin can produce (`generateColorSlug` lower-cases).
+      const id = buildCatalogFeedId(sku, colorSlug) ?? `${sku}-${colorSlug}`
       const title = titleHe.toLowerCase()
       const description = descHe
       const availability = totalQuantity > 0 ? 'in stock' : 'out of stock'

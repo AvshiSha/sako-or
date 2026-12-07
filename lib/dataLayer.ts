@@ -14,6 +14,20 @@ import {
 import { resolveMetaExternalId } from '@/lib/metaExternalId';
 import { readMetaBrowserIds } from '@/lib/metaBrowserIds';
 import { buildPurchaseEventId } from '@/lib/purchase-tracking-guard';
+/**
+ * The OpenAI Measurement Pixel rides inside these GA4 helpers for the same
+ * reason the Meta Pixel does: every add-to-cart and checkout entry point on the
+ * site already funnels through here, so one hook covers all of them and a new
+ * surface cannot be added that reports to GA4 and silently not to the ad
+ * platforms.
+ *
+ * `order_created` is the exception and is NOT wired here. It needs its own
+ * persistent guard, and that guard must only be marked once the event was
+ * genuinely handed to the SDK — which the confirmation screens can see and this
+ * function cannot, because `trackPurchase` is itself already behind Meta's
+ * guard. It is called directly from `/Success` and `PaymentResult` instead.
+ */
+import { trackOpenAiItemsAdded, trackOpenAiCheckoutStarted } from '@/lib/openaiPixel';
 
 declare global {
   interface Window {
@@ -334,6 +348,13 @@ export function trackAddToCart(
     listName?: string;
     listId?: string;
     index?: number;
+    /**
+     * The product-feed item id (`lib/catalog-feed-id.ts`), for the ad platforms
+     * whose payload has to match a catalogue row. Separate from `id` because
+     * `id` is this surface's historical GA4 `item_id`, and those differ per
+     * surface — see the note in lib/catalog-feed-id.ts. Falls back to `id`.
+     */
+    catalogId?: string;
   }>,
   currency: string = 'ILS'
 ): void {
@@ -371,6 +392,20 @@ export function trackAddToCart(
       item_price: toNumericPrice(item.price),
       brand: item.brand,
       item_variant: item.variant,
+    })),
+    { currency, value: totalValue }
+  );
+
+  // `items_added` — only the lines just added, with their quantities, never the
+  // whole cart. Every caller of this function passes exactly the new line(s),
+  // which is what makes that true without filtering here.
+  trackOpenAiItemsAdded(
+    items.map((item) => ({
+      id: item.id,
+      catalogId: item.catalogId,
+      name: item.name,
+      price: toNumericPrice(item.price),
+      quantity: item.quantity || 1,
     })),
     { currency, value: totalValue }
   );
@@ -428,8 +463,21 @@ export function trackBeginCheckout(
     categories?: string[];
     variant?: string;
     quantity?: number;
+    /** Product-feed item id — see trackAddToCart. */
+    catalogId?: string;
   }>,
-  currency: string = 'ILS'
+  currency: string = 'ILS',
+  options: {
+    /**
+     * The authoritative total for this checkout attempt, in shekels — what the
+     * shopper is about to be charged, after coupons, the BOGO deal and
+     * redeemed points, plus the delivery fee. GA4's `begin_checkout` has always
+     * reported the bare sum of the lines and keeps doing so; this is passed
+     * through to the OpenAI Pixel, whose event-level `amount` is documented as
+     * the value of the whole action.
+     */
+    value?: number;
+  } = {}
 ): void {
   clearEcommerce();
   
@@ -468,6 +516,17 @@ export function trackBeginCheckout(
       value: totalValue,
       num_items: items.reduce((sum, item) => sum + (item.quantity || 1), 0),
     }
+  );
+
+  trackOpenAiCheckoutStarted(
+    items.map((item) => ({
+      id: item.id,
+      catalogId: item.catalogId,
+      name: item.name,
+      price: toNumericPrice(item.price),
+      quantity: item.quantity || 1,
+    })),
+    { currency, value: options.value ?? totalValue }
   );
 }
 
@@ -583,6 +642,13 @@ export function trackPurchase(
     variant?: string;
     quantity?: number;
     coupon?: string;
+    /**
+     * Accepted but unused here: GA4 and Meta keep reporting `id`. It is in the
+     * type so a confirmation screen can build ONE item array and hand the same
+     * objects to this function and to `trackOpenAiOrderCreated`, which does
+     * read it.
+     */
+    catalogId?: string;
   }>,
   options: {
     currency?: string;

@@ -12,6 +12,44 @@
   the primary colour, so `fbclid` never reached the browser and `_fbc` was never
   set.
 
+`openai-pixel.spec.ts`, covering the OpenAI Ads Measurement Pixel added on
+2026-12-07 — the five events, asserted on the payloads the browser actually
+hands the SDK:
+
+- **One installation per document**, in both root layouts, with `consent` set
+  before `init`.
+- **The measurement tier.** The Pixel follows the Meta Pixel rather than Google
+  Tag Manager: a first-ever visit is measured with the cookie notice still on
+  screen, and so is a conversion on a visit where it is never acknowledged. The
+  deferred tier's own mechanics (an event *held* while consent is denied, then
+  flushed rather than dropped) are covered in `lib/openaiPixel.test.ts`, which
+  can set consent directly instead of driving a banner on an 8-second timer.
+- **`page_viewed`** once per route: once on load, once more per client-side
+  navigation, not again for a rerender on the same route, and again on a
+  genuine return to a route already seen.
+- **`items_added`** from both live entry points (the PDP buy box and the
+  quick-buy drawer), cross-checked against the GA4 payload for the same click —
+  same figures, shekels on one side and integer agorot on the other. This is
+  also what pins the deliberate id divergence: GA4 sends
+  `${baseSku}-${colour}-${size}`, the Pixel sends the product-feed row
+  `${baseSku}-${colour}`.
+- **`checkout_started`** once per attempt, carrying the charged total rather
+  than the sum of the lines, and not again when the address is edited.
+- **`order_created`** only on a backend-confirmed payment: nothing for a
+  pending order, nothing for a failed one even on `/Success?ResponseCode=0`,
+  and nothing a second time after a refresh or a back navigation.
+- **`oppref`** survives all three of our redirects.
+
+`bzrcdn.openai.com` and `bzr.openai.com` are both answered locally, so a
+verification run never reaches the real pixel. Because the real SDK never
+loads, `window.oaiq` stays the bootstrap's queue stub and the recorder sees
+every call verbatim.
+
+A `beforeAll` warms every route the suite drives. `next start` serves a route's
+first request slowly, and this suite is serial, so without it the first test to
+touch each route pays the compile cost inside its own timeout — which showed up
+as seven failures on a cold server that all passed on the re-run.
+
 `order-summary-regression.spec.ts`, covering two order-summary defects fixed on
 2026-10-09:
 

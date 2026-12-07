@@ -15,6 +15,11 @@ import {
 } from '@/lib/otp-turnstile-session'
 import TurnstileScript from '@/app/components/TurnstileScript'
 import { primeUserProfileCache } from '@/lib/user-profile-cache'
+import { trackOpenAiRegistrationCompleted } from '@/lib/openaiPixel'
+import {
+  hasOpenAiRegistrationBeenTracked,
+  markOpenAiRegistrationTracked,
+} from '@/lib/openai-tracking-guard'
 
 const translations = {
   en: {
@@ -556,6 +561,43 @@ export default function VerifySmsPage() {
 
       console.log('✅ [VERIFY] Signup completed successfully')
       sessionStorage.removeItem('pendingSignup')
+
+      /**
+       * `registration_completed`.
+       *
+       * This is the only point on the site where a new customer account and
+       * club membership actually come into being: /api/auth/complete-signup has
+       * returned ok, which means it wrote `signupCompletedAt` on the Neon row
+       * and (where Verifone has or accepts the customer) registered the club
+       * record. Everything before it is a pending signup in sessionStorage.
+       *
+       * The three things that must NOT land here, and why they don't:
+       *
+       *  - Existing-customer OTP login. That is `/[lng]/signin`, a different
+       *    page that never reaches complete-signup at all.
+       *  - A failed or abandoned attempt. Any non-ok response, a wrong code or
+       *    an expired one throws above this line into the catch.
+       *  - An already-registered customer who somehow re-runs this flow.
+       *    complete-signup answers `{ ok: true, message: 'User already exists' }`
+       *    for an account whose `signupCompletedAt` is already set, which is a
+       *    200 and therefore indistinguishable here from a real registration —
+       *    so the guard below is keyed on the Firebase uid and is what stops it
+       *    counting twice, on this visit or any later one.
+       */
+      try {
+        if (!hasOpenAiRegistrationBeenTracked(verifiedUser.uid)) {
+          const isRepeatCompletion = json.message === 'User already exists'
+          if (isRepeatCompletion) {
+            // Not a registration, but remember the account so a later pass
+            // cannot mistake it for one either.
+            markOpenAiRegistrationTracked(verifiedUser.uid)
+          } else if (trackOpenAiRegistrationCompleted()) {
+            markOpenAiRegistrationTracked(verifiedUser.uid)
+          }
+        }
+      } catch (pixelError) {
+        console.warn('[VERIFY] registration_completed tracking failed:', pixelError)
+      }
 
       // The Neon row exists as of this response, so refresh the cached profile
       // snapshot. This matters because complete-signup re-authenticates with a

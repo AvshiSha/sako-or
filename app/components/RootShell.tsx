@@ -6,6 +6,8 @@ import SWRProvider from './SWRProvider'
 import ChatbaseWidget from './ChatbaseWidget'
 import CookieConsent from './CookieConsent'
 import DeferredAnalytics from './DeferredAnalytics'
+import OpenAiPixelScript from './OpenAiPixelScript'
+import OpenAiPixelClient from './OpenAiPixelClient'
 import { ToastProvider } from './Toast'
 import { Analytics } from '@vercel/analytics/next'
 import { SpeedInsights } from '@vercel/speed-insights/next'
@@ -79,6 +81,13 @@ export default function RootShell({
       <head>
         <link rel="preconnect" href="https://firebasestorage.googleapis.com" />
         <link rel="dns-prefetch" href="https://firebasestorage.googleapis.com" />
+        {/* OpenAI Ads Measurement Pixel. First script in the head on purpose:
+            it has to install window.oaiq before anything can measure, and it
+            reads the `oppref` attribution parameter off the landing URL, which
+            a client-side navigation can replace. One installation per document
+            — this is the only place it is rendered, and both root layouts go
+            through RootShell. */}
+        <OpenAiPixelScript />
       </head>
       {/* Both font custom properties are exposed on <body> so any subtree can opt
           into Ploni with font-ploni. The rendered default stays Assistant via
@@ -159,6 +168,10 @@ export default function RootShell({
                 the review flow - gets it too. */}
             <ToastProvider lng={lng}>
               <DeferredAnalytics />
+              {/* Measurement consent for the OpenAI Pixel (same cookie-notice
+                  gate DeferredAnalytics uses for GTM) and `page_viewed` for the
+                  initial document and every client-side navigation. */}
+              <OpenAiPixelClient />
               <CookieConsent />
               {children}
             </ToastProvider>

@@ -7,6 +7,7 @@ import PaymentIframe from './PaymentIframe';
 import OrderSummary from './OrderSummary';
 import { Checkbox } from './ui/checkbox';
 import { trackBeginCheckout } from '@/lib/dataLayer';
+import { buildCatalogFeedId } from '@/lib/catalog-feed-id';
 import { setFacebookPixelAdvancedMatching } from '@/lib/facebookPixel';
 import { CartItem } from '../hooks/useCart';
 import { ArrowLeftIcon, ChevronDownIcon, ChevronUpIcon } from '@heroicons/react/24/outline';
@@ -146,6 +147,7 @@ export default function CheckoutModal({
     return items.map((item) => ({
       name: item.name[language as 'en' | 'he'] || 'Unknown Product',
       id: item.sku,
+      catalogId: buildCatalogFeedId(item.sku, item.color),
       price: item.salePrice || item.price,
       brand: undefined,
       categories: undefined,
@@ -296,12 +298,15 @@ export default function CheckoutModal({
     if (checkoutTrackedSignatureRef.current === signature) return;
 
     try {
-      trackBeginCheckout(checkoutItems, currency);
+      // `finalTotal` is this modal's authoritative charge for the attempt
+      // (subtotal less discounts and points, plus delivery) — the same figure
+      // the pay button sends to the gateway.
+      trackBeginCheckout(checkoutItems, currency, { value: finalTotal });
       checkoutTrackedSignatureRef.current = signature;
     } catch (dataLayerError) {
       console.warn('Data layer tracking error:', dataLayerError);
     }
-  }, [isOpen, checkoutItems, currency]);
+  }, [isOpen, checkoutItems, currency, finalTotal]);
 
   // Order summary state is controlled by user toggle - no auto-open/close
 

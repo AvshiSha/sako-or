@@ -69,6 +69,12 @@ export async function GET(request: NextRequest) {
         orderItems: order.orderItems.map(item => ({
           productName: item.productName,
           productSku: item.productSku,
+          // The colour slug this line was bought in. Needed because the product
+          // feed every ad platform ingests is one row per colour
+          // (`${sku}-${colorSlug}`), and `productSku` alone is the bare base
+          // SKU — it matches no feed row, so a conversion reported with it
+          // cannot be attributed to a product. See lib/catalog-feed-id.ts.
+          colorName: item.colorName,
           size: item.size,
           quantity: item.quantity,
           price: item.price,

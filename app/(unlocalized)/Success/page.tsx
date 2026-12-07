@@ -8,6 +8,12 @@ import { trackPurchase, PurchaseUserProperties } from '@/lib/dataLayer';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { clearCartAfterPurchase } from '@/lib/cart-clear';
 import { hasPurchaseBeenTracked, markPurchaseTracked } from '@/lib/purchase-tracking-guard';
+import { buildCatalogFeedId } from '@/lib/catalog-feed-id';
+import { trackOpenAiOrderCreated } from '@/lib/openaiPixel';
+import {
+  hasOpenAiOrderBeenTracked,
+  markOpenAiOrderTracked,
+} from '@/lib/openai-tracking-guard';
 
 function SuccessPageContent() {
   const searchParams = useSearchParams();
@@ -141,8 +147,14 @@ function SuccessPageContent() {
         const orderNumber = order.orderNumber || orderId;
         if (!orderNumber) return;
 
-        // Survives reloads, unlike the in-component ref.
-        if (hasPurchaseBeenTracked(orderNumber)) {
+        // Survives reloads, unlike the in-component ref. Each integration keeps
+        // its own record: Meta's is marked unconditionally just below, while the
+        // OpenAI Pixel waits on measurement consent and so must only be marked
+        // once its event was actually dispatched.
+        const alreadyReportedToMeta = hasPurchaseBeenTracked(orderNumber);
+        const alreadyReportedToOpenAi = hasOpenAiOrderBeenTracked(orderNumber);
+
+        if (alreadyReportedToMeta && alreadyReportedToOpenAi) {
           console.info('[Success] Purchase already reported for this order; skipping', {
             orderNumber,
           });
@@ -154,6 +166,9 @@ function SuccessPageContent() {
             ? order.orderItems.map((item: any) => ({
                 name: item.productName || 'Unknown Product',
                 id: item.productSku || 'unknown',
+                // The catalogue feed row for the colour actually purchased.
+                // `productSku` is the bare base SKU and matches no feed row.
+                catalogId: buildCatalogFeedId(item.productSku, item.colorName),
                 price: item.price || 0,
                 brand: undefined,
                 categories: undefined,
@@ -168,6 +183,38 @@ function SuccessPageContent() {
                   quantity: 1,
                 },
               ];
+
+        /**
+         * `order_created`, for a payment the backend has confirmed.
+         *
+         * Everything above this line is what makes it reportable: the status
+         * came from `/api/payments/by-low-profile-id` reading `paymentStatus`
+         * off the order row, not from `?ResponseCode=0` on the URL, and the
+         * loop above polls rather than giving up when the customer gets back
+         * before Cardcom's confirmation does. A `pending` order falls through to
+         * the next attempt; `failed` and `cancelled` return without reporting.
+         *
+         * Amounts come from the order record only. `order.total` is the final
+         * confirmed charge — subtotal less coupons, the BOGO deal and redeemed
+         * points, plus `deliveryFee`. There is no tax line to add: Israeli
+         * retail prices are quoted VAT-inclusive, so `Order.tax` does not
+         * exist and the per-unit `OrderItem.price` values already contain it.
+         * Shipping is inside `total` but has no `contents[]` entry of its own,
+         * which is why the event-level amount is deliberately not the sum of
+         * the lines.
+         */
+        if (!alreadyReportedToOpenAi) {
+          const openAiSent = trackOpenAiOrderCreated(orderNumber, orderItems, {
+            currency: order.currency || 'ILS',
+            value: typeof order.total === 'number' ? order.total : undefined,
+          });
+          // Only on a real dispatch: consent may still be holding the event, in
+          // which case it is flushed when the notice is acknowledged and this
+          // page must not have recorded it as done in the meantime.
+          if (openAiSent) markOpenAiOrderTracked(orderNumber);
+        }
+
+        if (alreadyReportedToMeta) return;
 
         // NOTE: /api/payments/by-low-profile-id does not return customerEmail today, so
         // this stays undefined — it was already a no-op before this change. Adding the

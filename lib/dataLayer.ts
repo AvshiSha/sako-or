@@ -28,6 +28,20 @@ import { buildPurchaseEventId } from '@/lib/purchase-tracking-guard';
  * guard. It is called directly from `/Success` and `PaymentResult` instead.
  */
 import { trackOpenAiItemsAdded, trackOpenAiCheckoutStarted } from '@/lib/openaiPixel';
+/**
+ * The TikTok Pixel rides inside these GA4 helpers for exactly the same reason
+ * the Meta and OpenAI pixels do, and `CompletePayment` is excluded here for
+ * exactly the same reason `order_created` is: it needs its own persistent
+ * guard, marked only once the event was genuinely handed to the SDK, which the
+ * confirmation screens can see and this function cannot. It is called directly
+ * from `/Success` and `PaymentResult` instead.
+ */
+import {
+  ttqTrackViewContent,
+  ttqTrackAddToCart,
+  ttqTrackInitiateCheckout,
+  ttqTrackAddPaymentInfo,
+} from '@/lib/tiktokPixel';
 
 declare global {
   interface Window {
@@ -299,10 +313,12 @@ export function trackViewItem(
     variant?: string;
     quantity?: number;
     currency?: string;
+    /** Product-feed item id — see trackAddToCart. */
+    catalogId?: string;
   } = {}
 ): void {
   clearEcommerce();
-  
+
   const item = buildItem(itemName, itemId, price, {
     brand: options.brand,
     categories: options.categories,
@@ -328,6 +344,17 @@ export function trackViewItem(
       item_price: numPrice,
       brand: options.brand,
       item_variant: options.variant,
+    },
+    { currency: options.currency, value: numPrice }
+  );
+
+  ttqTrackViewContent(
+    {
+      id: itemId,
+      catalogId: options.catalogId,
+      name: itemName,
+      price: numPrice,
+      quantity: options.quantity || 1,
     },
     { currency: options.currency, value: numPrice }
   );
@@ -400,6 +427,19 @@ export function trackAddToCart(
   // whole cart. Every caller of this function passes exactly the new line(s),
   // which is what makes that true without filtering here.
   trackOpenAiItemsAdded(
+    items.map((item) => ({
+      id: item.id,
+      catalogId: item.catalogId,
+      name: item.name,
+      price: toNumericPrice(item.price),
+      quantity: item.quantity || 1,
+    })),
+    { currency, value: totalValue }
+  );
+
+  // Same contract as `items_added` above: the newly added line(s) only, so
+  // `value` is the worth of this one add rather than of the whole cart.
+  ttqTrackAddToCart(
     items.map((item) => ({
       id: item.id,
       catalogId: item.catalogId,
@@ -528,6 +568,20 @@ export function trackBeginCheckout(
     })),
     { currency, value: options.value ?? totalValue }
   );
+
+  // Like the OpenAI Pixel, this takes the authoritative checkout total when the
+  // caller passed one rather than the bare sum of the lines, so `value` is what
+  // the shopper is about to be charged.
+  ttqTrackInitiateCheckout(
+    items.map((item) => ({
+      id: item.id,
+      catalogId: item.catalogId,
+      name: item.name,
+      price: toNumericPrice(item.price),
+      quantity: item.quantity || 1,
+    })),
+    { currency, value: options.value ?? totalValue }
+  );
 }
 
 /**
@@ -584,9 +638,20 @@ export function trackAddPaymentInfo(
     categories?: string[];
     variant?: string;
     quantity?: number;
+    /** Product-feed item id — see trackAddToCart. */
+    catalogId?: string;
   }>,
   paymentType: string,
-  currency: string = 'ILS'
+  currency: string = 'ILS',
+  options: {
+    /**
+     * The authoritative total for this checkout attempt, in shekels, as
+     * `trackBeginCheckout` takes it. GA4's `add_payment_info` keeps reporting
+     * the bare sum of the lines; this is passed through to the TikTok Pixel,
+     * whose event-level `value` is the value of the whole action.
+     */
+    value?: number;
+  } = {}
 ): void {
   clearEcommerce();
   
@@ -612,6 +677,17 @@ export function trackAddPaymentInfo(
       items: ecommerceItems
     }
   });
+
+  ttqTrackAddPaymentInfo(
+    items.map((item) => ({
+      id: item.id,
+      catalogId: item.catalogId,
+      name: item.name,
+      price: toNumericPrice(item.price),
+      quantity: item.quantity || 1,
+    })),
+    { currency, value: options.value ?? totalValue }
+  );
 }
 
 /**

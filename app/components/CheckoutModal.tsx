@@ -9,6 +9,7 @@ import { Checkbox } from './ui/checkbox';
 import { trackBeginCheckout } from '@/lib/dataLayer';
 import { buildCatalogFeedId } from '@/lib/catalog-feed-id';
 import { setFacebookPixelAdvancedMatching } from '@/lib/facebookPixel';
+import { identifyTikTokUser } from '@/lib/tiktokPixel';
 import { CartItem } from '../hooks/useCart';
 import { ArrowLeftIcon, ChevronDownIcon, ChevronUpIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '@/app/contexts/AuthContext';
@@ -472,6 +473,19 @@ export default function CheckoutModal({
         zip: formData.deliveryAddress.zipCode,
         country: 'israel',
         // Guests resolve to the persisted guest id inside the pixel helper.
+        externalId: firebaseUser?.uid,
+      });
+
+      // The same identifiers for TikTok's Advanced Matching, sent in plain and
+      // hashed by the TikTok SDK in the browser.
+      identifyTikTokUser({
+        email: formData.payer.email,
+        phone: formData.payer.mobile,
+        firstName: formData.payer.firstName,
+        lastName: formData.payer.lastName,
+        city: formData.deliveryAddress.city,
+        zip: formData.deliveryAddress.zipCode,
+        country: 'israel',
         externalId: firebaseUser?.uid,
       });
 

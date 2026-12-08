@@ -11,6 +11,11 @@ import {
   hasOpenAiOrderBeenTracked,
   markOpenAiOrderTracked,
 } from '@/lib/openai-tracking-guard';
+import { ttqTrackCompletePayment } from '@/lib/tiktokPixel';
+import {
+  hasTikTokOrderBeenTracked,
+  markTikTokOrderTracked,
+} from '@/lib/tiktok-tracking-guard';
 
 interface PaymentResultProps {
   lpid: string;
@@ -94,12 +99,14 @@ export default function PaymentResult({
     // Shared with the /Success page: either component can report the same order, and
     // this one is reachable again after a reload. Each integration keeps its own
     // record — the OpenAI Pixel waits on measurement consent, so it is only
-    // marked once its event was genuinely dispatched.
+    // marked once its event was genuinely dispatched, and TikTok keeps a third
+    // store so the three can be enabled or re-pointed independently.
     const orderNumber = paymentData.order.orderNumber;
     const alreadyReportedToMeta = hasPurchaseBeenTracked(orderNumber);
     const alreadyReportedToOpenAi = hasOpenAiOrderBeenTracked(orderNumber);
+    const alreadyReportedToTikTok = hasTikTokOrderBeenTracked(orderNumber);
 
-    if (alreadyReportedToMeta && alreadyReportedToOpenAi) {
+    if (alreadyReportedToMeta && alreadyReportedToOpenAi && alreadyReportedToTikTok) {
       hasTrackedPurchase.current = true;
       return;
     }
@@ -137,6 +144,16 @@ export default function PaymentResult({
           value: paymentData.order.total,
         });
         if (openAiSent) markOpenAiOrderTracked(orderNumber);
+      }
+
+      // `CompletePayment`, carrying the order number as both `order_id` and the
+      // deterministic `event_id` a future Events API report would have to match.
+      if (!alreadyReportedToTikTok) {
+        const tikTokSent = ttqTrackCompletePayment(orderNumber, items, {
+          currency: paymentData.order.currency || 'ILS',
+          value: paymentData.order.total,
+        });
+        if (tikTokSent) markTikTokOrderTracked(orderNumber);
       }
 
       if (!alreadyReportedToMeta) {

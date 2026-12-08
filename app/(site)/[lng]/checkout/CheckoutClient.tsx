@@ -63,6 +63,7 @@ import {
 } from '@/lib/dataLayer'
 import { buildCatalogFeedId } from '@/lib/catalog-feed-id'
 import { setFacebookPixelAdvancedMatching } from '@/lib/facebookPixel'
+import { identifyTikTokUser } from '@/lib/tiktokPixel'
 import { normalizeIsraelPhoneInput, formatIsraelE164ToLocalDigits } from '@/lib/phone'
 import type { CheckoutFormData } from '@/app/types/checkout'
 import type { Product } from '@/lib/product-types'
@@ -493,6 +494,21 @@ export default function CheckoutClient({ recommendations = [] }: CheckoutClientP
         zip: payload.deliveryAddress.zipCode,
         country: 'israel'
       })
+
+      // The same identifiers for TikTok's Advanced Matching. This is the only
+      // point in a guest checkout where an email and phone are known at all, so
+      // without it a guest conversion has nothing but cookies to match on. The
+      // values go in plain and the TikTok SDK hashes them in the browser - see
+      // buildTikTokIdentifyPayload.
+      identifyTikTokUser({
+        email: payload.payer.email,
+        phone: payload.payer.mobile,
+        firstName: payload.payer.firstName,
+        lastName: payload.payer.lastName,
+        city: payload.deliveryAddress.city,
+        zip: payload.deliveryAddress.zipCode,
+        country: 'israel'
+      })
     } catch (dataLayerError) {
       console.warn('Data layer tracking error:', dataLayerError)
     }
@@ -534,7 +550,7 @@ export default function CheckoutClient({ recommendations = [] }: CheckoutClientP
       // add_payment_info — the gateway is about to open, so card details are the
       // next thing that happens. Cardcom is the only method wired up.
       try {
-        trackAddPaymentInfo(checkoutItems, 'credit_card', 'ILS')
+        trackAddPaymentInfo(checkoutItems, 'credit_card', 'ILS', { value: finalTotal })
       } catch (dataLayerError) {
         console.warn('Data layer tracking error:', dataLayerError)
       }

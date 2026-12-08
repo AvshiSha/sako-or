@@ -375,7 +375,12 @@ export default function ProductColorClient({
             categories: categories,
             variant: currentVariant.colorSlug,
             quantity: 1,
-            currency: product.currency || 'ILS'
+            currency: product.currency || 'ILS',
+            // GA4's `itemId` above is `${baseSku}-${colorSlug}`, which happens
+            // to equal the feed id today but is not derived from it. The ad
+            // platforms get the id built from the one definition instead, so
+            // the two cannot drift if either convention changes.
+            catalogId: buildCatalogFeedId(baseSku, colorSlug)
           }
         )
       } catch (dataLayerError) {

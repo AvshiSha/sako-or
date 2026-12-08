@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { AuthProvider } from '@/app/contexts/AuthContext'
 import { useAuth } from '@/app/hooks/useAuth'
 import FacebookPixelAdvancedMatching from '@/app/components/FacebookPixel'
+import TikTokPixelIdentity from '@/app/components/TikTokPixelIdentity'
 import type { AuthContextType } from '@/app/contexts/auth-context-shared'
 
 /**
@@ -43,7 +44,9 @@ import type { AuthContextType } from '@/app/contexts/auth-context-shared'
  *
  * FacebookPixelAdvancedMatching rides along because it mounted with the old
  * authenticated shell and should keep mounting at the same moment. It renders
- * nothing, so it costs the page nothing.
+ * nothing, so it costs the page nothing. TikTokPixelIdentity is its TikTok
+ * counterpart and mounts here for the same reason - both need the session to
+ * attach advanced-matching identifiers to their pixel.
  */
 
 /**
@@ -139,6 +142,7 @@ export default function FirebaseAuthBridge({
   return (
     <AuthProvider>
       <FacebookPixelAdvancedMatching />
+      <TikTokPixelIdentity />
       <AuthValueRelay onValue={onValue} />
     </AuthProvider>
   )

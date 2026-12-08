@@ -14,6 +14,11 @@ import {
   hasOpenAiOrderBeenTracked,
   markOpenAiOrderTracked,
 } from '@/lib/openai-tracking-guard';
+import { ttqTrackCompletePayment } from '@/lib/tiktokPixel';
+import {
+  hasTikTokOrderBeenTracked,
+  markTikTokOrderTracked,
+} from '@/lib/tiktok-tracking-guard';
 
 function SuccessPageContent() {
   const searchParams = useSearchParams();
@@ -153,8 +158,9 @@ function SuccessPageContent() {
         // once its event was actually dispatched.
         const alreadyReportedToMeta = hasPurchaseBeenTracked(orderNumber);
         const alreadyReportedToOpenAi = hasOpenAiOrderBeenTracked(orderNumber);
+        const alreadyReportedToTikTok = hasTikTokOrderBeenTracked(orderNumber);
 
-        if (alreadyReportedToMeta && alreadyReportedToOpenAi) {
+        if (alreadyReportedToMeta && alreadyReportedToOpenAi && alreadyReportedToTikTok) {
           console.info('[Success] Purchase already reported for this order; skipping', {
             orderNumber,
           });
@@ -212,6 +218,20 @@ function SuccessPageContent() {
           // which case it is flushed when the notice is acknowledged and this
           // page must not have recorded it as done in the meantime.
           if (openAiSent) markOpenAiOrderTracked(orderNumber);
+        }
+
+        /**
+         * `CompletePayment`. Everything said above about where the amount comes
+         * from applies unchanged — TikTok takes it in shekels rather than
+         * agorot, which `lib/tiktokPixel.ts` handles, and gets the order number
+         * as both `order_id` and the deterministic `event_id`.
+         */
+        if (!alreadyReportedToTikTok) {
+          const tikTokSent = ttqTrackCompletePayment(orderNumber, orderItems, {
+            currency: order.currency || 'ILS',
+            value: typeof order.total === 'number' ? order.total : undefined,
+          });
+          if (tikTokSent) markTikTokOrderTracked(orderNumber);
         }
 
         if (alreadyReportedToMeta) return;

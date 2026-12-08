@@ -8,6 +8,8 @@ import CookieConsent from './CookieConsent'
 import DeferredAnalytics from './DeferredAnalytics'
 import OpenAiPixelScript from './OpenAiPixelScript'
 import OpenAiPixelClient from './OpenAiPixelClient'
+import TikTokPixelScript from './TikTokPixelScript'
+import TikTokPixelClient from './TikTokPixelClient'
 import { ToastProvider } from './Toast'
 import { Analytics } from '@vercel/analytics/next'
 import { SpeedInsights } from '@vercel/speed-insights/next'
@@ -88,6 +90,13 @@ export default function RootShell({
             — this is the only place it is rendered, and both root layouts go
             through RootShell. */}
         <OpenAiPixelScript />
+        {/* TikTok Pixel base code. Also in the head, and for the same reasons:
+            window.ttq has to exist before anything can measure, and the
+            ttq.page() inside it has to see the landing URL. One installation
+            per document — this is the only place it is rendered. The SDK's own
+            HistoryObserver reports every client-side navigation after that, so
+            nothing else on the site calls ttq.page(). */}
+        <TikTokPixelScript />
       </head>
       {/* Both font custom properties are exposed on <body> so any subtree can opt
           into Ploni with font-ploni. The rendered default stays Assistant via
@@ -172,6 +181,10 @@ export default function RootShell({
                   gate DeferredAnalytics uses for GTM) and `page_viewed` for the
                   initial document and every client-side navigation. */}
               <OpenAiPixelClient />
+              {/* Measurement consent for the TikTok Pixel. A no-op on the
+                  shipping tier, where the pixel never holds consent — see
+                  isTikTokPixelConsentRequired. */}
+              <TikTokPixelClient />
               <CookieConsent />
               {children}
             </ToastProvider>

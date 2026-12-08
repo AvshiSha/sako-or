@@ -20,6 +20,11 @@ import {
   hasOpenAiRegistrationBeenTracked,
   markOpenAiRegistrationTracked,
 } from '@/lib/openai-tracking-guard'
+import { ttqTrackCompleteRegistration } from '@/lib/tiktokPixel'
+import {
+  hasTikTokRegistrationBeenTracked,
+  markTikTokRegistrationTracked,
+} from '@/lib/tiktok-tracking-guard'
 
 const translations = {
   en: {
@@ -585,14 +590,26 @@ export default function VerifySmsPage() {
        *    counting twice, on this visit or any later one.
        */
       try {
+        // `User already exists` is a 200 for an account whose
+        // `signupCompletedAt` was already set, so it is indistinguishable here
+        // from a real registration. Both pixels therefore key their guard on
+        // the Firebase uid and record a repeat completion without reporting it,
+        // so a later pass cannot mistake it for one either.
+        const isRepeatCompletion = json.message === 'User already exists'
+
         if (!hasOpenAiRegistrationBeenTracked(verifiedUser.uid)) {
-          const isRepeatCompletion = json.message === 'User already exists'
           if (isRepeatCompletion) {
-            // Not a registration, but remember the account so a later pass
-            // cannot mistake it for one either.
             markOpenAiRegistrationTracked(verifiedUser.uid)
           } else if (trackOpenAiRegistrationCompleted()) {
             markOpenAiRegistrationTracked(verifiedUser.uid)
+          }
+        }
+
+        if (!hasTikTokRegistrationBeenTracked(verifiedUser.uid)) {
+          if (isRepeatCompletion) {
+            markTikTokRegistrationTracked(verifiedUser.uid)
+          } else if (ttqTrackCompleteRegistration()) {
+            markTikTokRegistrationTracked(verifiedUser.uid)
           }
         }
       } catch (pixelError) {

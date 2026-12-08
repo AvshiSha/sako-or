@@ -5,6 +5,7 @@
  * ensuring a clean "continue as guest" experience after logout.
  */
 import { resetFacebookPixelAdvancedMatching } from '@/lib/facebookPixel';
+import { resetTikTokIdentity } from '@/lib/tiktokPixel';
 
 /**
  * Promotions attached to the cart rather than to the items: applied coupon codes
@@ -72,6 +73,12 @@ export function resetOnLogout(): void {
 
   try {
     resetFacebookPixelAdvancedMatching()
+
+    // Forget the accumulated TikTok identity too, so the next person to shop on
+    // this browser cannot have the previous customer's email re-sent alongside
+    // their own conversion. There is no SDK command to un-identify, so this
+    // clears our copy only - see resetTikTokIdentity.
+    resetTikTokIdentity()
 
     // Clear cart (includes dispatching cartUpdated event)
     clearCartState()

@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import { hasCookieNoticeBeenSeen } from '@/lib/cookies'
 import { COOKIE_NOTICE_SEEN_EVENT } from '@/app/components/DeferredAnalytics'
 import { grantTikTokPixelConsent } from '@/lib/tiktokPixel'
+import { captureTikTokClickId } from '@/lib/tiktok-attribution'
 import { isTikTokPixelConsentRequired } from '@/lib/tiktok-pixel-config'
 
 /**
@@ -26,6 +27,23 @@ import { isTikTokPixelConsentRequired } from '@/lib/tiktok-pixel-config'
  * `HistoryObserver` plugin fires Pageview on client-side navigations itself.
  */
 export default function TikTokPixelClient() {
+  /**
+   * Copy `?ttclid=…` off the landing URL into a first-party cookie.
+   *
+   * The server-side `Purchase` needs it and cannot get it any other way: by
+   * the time the Cardcom webhook fires, the parameter is long gone and the
+   * request is not even the shopper's. See `lib/tiktok-attribution.ts`.
+   *
+   * An effect rather than part of the <head> snippet is safe here, unlike the
+   * OpenAI Pixel's `oppref`: that one is read by the SDK itself before
+   * hydration, whereas this is read by our own code, and App Router does not
+   * rewrite the URL before the first effect runs. Runs once — a client-side
+   * navigation cannot introduce a ttclid that was not in the landing URL.
+   */
+  useEffect(() => {
+    captureTikTokClickId()
+  }, [])
+
   useEffect(() => {
     if (!isTikTokPixelConsentRequired()) return
 

@@ -11,6 +11,7 @@ import { validateCartItems } from '../../../../lib/cart-validation';
 import { missingDeliveryAddressFields, formatStreetLine } from '../../../../lib/delivery-address';
 import { isValidEmailAddress, normalizeEmailAddress } from '../../../../lib/email-address';
 import { staticPageService } from '@/lib/firebase';
+import { buildTikTokOrderAttribution } from '@/lib/tiktok-events-api';
 
 export async function POST(request: NextRequest) {
   try {
@@ -510,10 +511,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Store pointsToSpend in paymentData metadata for later deduction after payment success
-    // Points are NOT deducted here - they are only deducted after successful payment in check-status route
-    const paymentMetadata = pointsToSpend > 0 ? { pointsToSpend } : {};
-
     // Create CardCom payment session request
     const STORE_ADDRESS = 'Rothschild 51, Rishon Lezion';
     const STORE_CITY = 'Rishon Lezion';
@@ -554,13 +551,37 @@ export async function POST(request: NextRequest) {
     const cardcomResponse = await cardcomAPI.createLowProfile(cardcomRequest);
 
     // Update order with CardCom Low Profile ID and store pointsToSpend in paymentData metadata
+    //
+    // The TikTok block rides along here because this is the last request the
+    // shopper's own browser makes before the gateway. The Cardcom webhook that
+    // reports the server-side Purchase is a server-to-server call and can see
+    // neither the ttclid/_ttp the browser sent nor a usable IP and user agent —
+    // so they are frozen onto the order now and read back then.
+    //
+    // Written in the same object as pointsToSpend rather than merged, because
+    // this statement is the first thing to set paymentData on a new order;
+    // mergePaymentData's job starts at the webhook, which preserves both keys
+    // by spreading what it finds here.
+    //
+    // pointsToSpend is NOT deducted here either way - that happens only after a
+    // successful payment, in the check-status route. This object replaces an
+    // identical `paymentMetadata` that was built ~50 lines above and then never
+    // used (eslint was reporting it as unused); the two cannot both exist, as
+    // they are const declarations in the same block.
+    const tiktokAttribution = buildTikTokOrderAttribution(body.tiktok, request.headers);
+    const paymentMetadata: Record<string, unknown> = {
+      ...(pointsToSpend > 0 ? { pointsToSpend } : {}),
+      ...(tiktokAttribution ? { tiktok: tiktokAttribution } : {}),
+    };
+
     await prisma.order.update({
       where: { id: order.id },
       data: {
         cardcomLowProfileId: cardcomResponse.LowProfileId,
         status: 'processing',
         paymentStatus: 'processing',
-        paymentData: pointsToSpend > 0 ? JSON.stringify({ pointsToSpend }) : null,
+        paymentData:
+          Object.keys(paymentMetadata).length > 0 ? JSON.stringify(paymentMetadata) : null,
       },
     });
 

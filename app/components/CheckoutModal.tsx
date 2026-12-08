@@ -10,6 +10,7 @@ import { trackBeginCheckout } from '@/lib/dataLayer';
 import { buildCatalogFeedId } from '@/lib/catalog-feed-id';
 import { setFacebookPixelAdvancedMatching } from '@/lib/facebookPixel';
 import { identifyTikTokUser } from '@/lib/tiktokPixel';
+import { readTikTokAttribution } from '@/lib/tiktok-attribution';
 import { CartItem } from '../hooks/useCart';
 import { ArrowLeftIcon, ChevronDownIcon, ChevronUpIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '@/app/contexts/AuthContext';
@@ -403,7 +404,11 @@ export default function CheckoutModal({
       shippingMethod: formData.shippingMethod,
       pickupLocation: formData.pickupLocation,
       bogoDiscountAmount: bogoDiscountAmount && bogoDiscountAmount > 0 ? bogoDiscountAmount : undefined,
-      termsAccepted
+      termsAccepted,
+      // Kept identical to lib/cardcom-session.ts, as the comment at the top of
+      // that file requires. See lib/tiktok-attribution.ts for why the webhook
+      // cannot read these itself.
+      tiktok: readTikTokAttribution()
     };
 
     // Get auth token if user is signed in

@@ -32,11 +32,15 @@
  *    and `Purchase` carries `CompletePayment` as an alias — both resolve to the
  *    same internal event (`shopping`), and the SDK's own
  *    `isPurchase = t => t === 'CompletePayment' || t === 'Purchase'` treats the
- *    two identically. `CompletePayment` is the name used below because it is
- *    what TikTok's base-code documentation and Events Manager use for web.
+ *    two identically. **`Purchase` is the name used below**, deliberately: it is
+ *    the canonical key, and it is the name the Events API reports the same
+ *    conversion under (`lib/tiktok-events-api.ts`). TikTok dedupes on
+ *    (pixel, event name, event_id), and it is not documented whether the name
+ *    is compared before or after alias resolution — so the browser and the
+ *    server send the identical literal string rather than betting on it.
  *  - `PlaceAnOrder` (alias `Checkout`) is a *different* event — order placed,
  *    not payment completed. This site has no such step: the Cardcom redirect is
- *    the payment, so only `CompletePayment` is sent.
+ *    the payment, so only `Purchase` is sent.
  *  - For `Purchase`, `CompletePayment`, `InitiateCheckout`, `AddToCart`,
  *    `PlaceAnOrder`, `ViewContent` and `AddToWishlist` the SDK warns unless the
  *    payload carries either `content_id` or a `contents` array in which *every*
@@ -88,7 +92,7 @@ export type TikTokEventName =
   | 'AddToCart'
   | 'InitiateCheckout'
   | 'AddPaymentInfo'
-  | 'CompletePayment'
+  | 'Purchase'
   | 'CompleteRegistration'
 
 /** The only `content_type` this catalogue uses. */
@@ -113,7 +117,7 @@ export interface TikTokEventProperties {
   /** Value of the whole action, in major units (shekels). */
   value?: number
   currency?: string
-  /** Order number, on CompletePayment. */
+  /** Order number, on Purchase. */
   order_id?: string
   description?: string
   query?: string
@@ -369,9 +373,18 @@ export function buildTikTokIdentifyPayload(
     if (e164) payload.phone_number = e164
   }
 
-  // Trimmed but not lower-cased: a Firebase uid is case-sensitive and the raw
-  // value has to stay byte-identical to whatever a server-side event reports.
-  if (hasValue(input.externalId)) payload.external_id = input.externalId.trim()
+  // Lower-cased, unlike the Meta pixel's external_id, which is sent raw and
+  // case-preserved. The reason is the server side: TikTok's documented
+  // normalisation for an `external_id` the *advertiser* hashes is
+  // `sha256(lowercase(value))`, which is what `lib/tiktok-events-api.ts` sends
+  // for the same person. Lower-casing here as well means the two sides present
+  // the same string whether or not TikTok also lower-cases the raw browser
+  // value on its side — the one choice that matches either way.
+  //
+  // Safe for a Firebase uid despite the case sensitivity: this value is only
+  // ever an opaque matching key for TikTok, never read back or used to look an
+  // account up. `resolveMetaExternalId` keeps feeding Meta the raw form.
+  if (hasValue(input.externalId)) payload.external_id = input.externalId.trim().toLowerCase()
 
   if (hasValue(input.firstName)) payload.first_name = normalizeName(input.firstName)
   if (hasValue(input.lastName)) payload.last_name = normalizeName(input.lastName)
@@ -647,7 +660,7 @@ export function ttqTrackAddPaymentInfo(
 }
 
 /**
- * Deterministic `event_id` for one order's `CompletePayment`.
+ * Deterministic `event_id` for one order's `Purchase`.
  *
  * The order number verbatim, with no prefix — deliberately the same convention
  * and the same value as `buildPurchaseEventId` (Meta) and
@@ -660,7 +673,7 @@ export function buildTikTokOrderEventId(orderNumber: string): string {
 }
 
 /**
- * `CompletePayment`, for an order the backend has confirmed as paid.
+ * `Purchase`, for an order the backend has confirmed as paid.
  *
  * `value` must be the final confirmed order total from the order record
  * (`Order.total`), never a URL parameter and never a client-side sum.
@@ -682,7 +695,7 @@ export function buildTikTokOrderEventId(orderNumber: string): string {
  *    prices are quoted VAT-inclusive, so the schema has no `Order.tax` column
  *    and the VAT is already inside every per-unit price.
  */
-export function ttqTrackCompletePayment(
+export function ttqTrackPurchase(
   orderNumber: string,
   items: TikTokLineItemInput[],
   options: { currency?: string; value?: number } = {}
@@ -692,7 +705,7 @@ export function ttqTrackCompletePayment(
   const properties = buildCommerceProperties(items, options)
   properties.order_id = orderNumber
 
-  return ttqTrack('CompletePayment', properties, {
+  return ttqTrack('Purchase', properties, {
     event_id: buildTikTokOrderEventId(orderNumber),
   })
 }

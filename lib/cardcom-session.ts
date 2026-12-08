@@ -16,6 +16,7 @@ import type {
   CreateLowProfileRequest,
   CreateLowProfileResponse
 } from '@/app/types/checkout'
+import { readTikTokAttribution } from '@/lib/tiktok-attribution'
 
 export interface AppliedCouponPayload {
   code: string
@@ -171,7 +172,11 @@ export async function createPaymentSession(
     pickupLocation: details.pickupLocation,
     bogoDiscountAmount:
       bogoDiscountAmount && bogoDiscountAmount > 0 ? bogoDiscountAmount : undefined,
-    termsAccepted
+    termsAccepted,
+    // Read here, on the last request the shopper's own browser makes before the
+    // gateway, because the Cardcom webhook that reports the server-side
+    // Purchase cannot see the ttclid, the _ttp cookie or the real user agent.
+    tiktok: readTikTokAttribution()
   }
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }

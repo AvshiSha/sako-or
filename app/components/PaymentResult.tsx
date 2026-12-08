@@ -11,7 +11,7 @@ import {
   hasOpenAiOrderBeenTracked,
   markOpenAiOrderTracked,
 } from '@/lib/openai-tracking-guard';
-import { ttqTrackCompletePayment } from '@/lib/tiktokPixel';
+import { ttqTrackPurchase } from '@/lib/tiktokPixel';
 import {
   hasTikTokOrderBeenTracked,
   markTikTokOrderTracked,
@@ -146,10 +146,12 @@ export default function PaymentResult({
         if (openAiSent) markOpenAiOrderTracked(orderNumber);
       }
 
-      // `CompletePayment`, carrying the order number as both `order_id` and the
-      // deterministic `event_id` a future Events API report would have to match.
+      // `Purchase`, carrying the order number as both `order_id` and the
+      // deterministic `event_id`. The Cardcom webhook reports the same
+      // conversion server-side with that identical id and event name, so TikTok
+      // collapses the pair — see lib/tiktok-purchase-report.ts.
       if (!alreadyReportedToTikTok) {
-        const tikTokSent = ttqTrackCompletePayment(orderNumber, items, {
+        const tikTokSent = ttqTrackPurchase(orderNumber, items, {
           currency: paymentData.order.currency || 'ILS',
           value: paymentData.order.total,
         });

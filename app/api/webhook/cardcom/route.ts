@@ -9,6 +9,7 @@ import { handlePostPaymentActions } from '../../../../lib/post-payment-actions';
 import { productService } from '../../../../lib/firebase';
 import { parseSku } from '../../../../lib/sku-parser';
 import { createVerifoneInvoiceAsync } from '../../../../lib/verifone-invoice-job';
+import { reportTikTokPurchase } from '../../../../lib/tiktok-purchase-report';
 
 export async function POST(request: NextRequest) {
   try {
@@ -89,6 +90,22 @@ export async function POST(request: NextRequest) {
       console.error('[VERIFONE_INVOICE] Failed to trigger invoice creation:', err);
       // Don't fail webhook - order still succeeds
     });
+
+    // TikTok Events API `Purchase`.
+    //
+    // Here rather than on the confirmation screens because this is the one
+    // place the site knows server-side that the payment succeeded: `ResponseCode
+    // === 0` above, and the order row already updated to `completed`. The
+    // browser pixel reports the same conversion from /Success and
+    // PaymentResult; the two collapse at TikTok on the order number, which both
+    // sides send as `event_id`.
+    //
+    // Awaited, unlike the Verifone job, because a serverless function can be
+    // frozen the moment the response is returned and a detached promise would
+    // be cut off mid-request. It cannot throw and has its own 5s timeout, so
+    // the worst case is a bounded delay before the webhook answers. It is also
+    // a no-op until TIKTOK_EVENTS_API_ACCESS_TOKEN is set.
+    await reportTikTokPurchase(orderId);
 
     // Send confirmation email and SMS
     await handlePostPaymentActions(orderId, request.url);

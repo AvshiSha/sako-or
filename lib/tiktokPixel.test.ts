@@ -73,7 +73,7 @@ const {
   ttqTrackAddToCart,
   ttqTrackInitiateCheckout,
   ttqTrackAddPaymentInfo,
-  ttqTrackCompletePayment,
+  ttqTrackPurchase,
   ttqTrackCompleteRegistration,
 } = require('./tiktokPixel') as typeof import('./tiktokPixel')
 
@@ -230,7 +230,7 @@ test('every commerce event carries a currency alongside its value', () => {
   ttqTrackAddToCart([{ catalogId: 'a', price: 10, quantity: 1 }])
   ttqTrackInitiateCheckout([{ catalogId: 'a', price: 10, quantity: 1 }], { value: 10 })
   ttqTrackAddPaymentInfo([{ catalogId: 'a', price: 10, quantity: 1 }], { value: 10 })
-  ttqTrackCompletePayment('SO-7', [{ catalogId: 'a', price: 10, quantity: 1 }], { value: 10 })
+  ttqTrackPurchase('SO-7', [{ catalogId: 'a', price: 10, quantity: 1 }], { value: 10 })
 
   assert.equal(trackCalls.length, 4)
   for (const call of trackCalls) {
@@ -252,12 +252,12 @@ test('empty item arrays are not sent', () => {
   assert.equal(trackCalls.length, 0)
 })
 
-// ── CompletePayment ──────────────────────────────────────────────────────────
+// ── Purchase ─────────────────────────────────────────────────────────────────
 
-test('CompletePayment reports the confirmed order total, not the line sum', () => {
+test('Purchase reports the confirmed order total, not the line sum', () => {
   // One ₪449.90 pair plus the ₪30 delivery fee. Shipping has no contents[]
   // entry, which is exactly why value is not the sum of the lines.
-  const sent = ttqTrackCompletePayment(
+  const sent = ttqTrackPurchase(
     'SO-02481',
     [{ catalogId: 'sku-black', price: 449.9, quantity: 1 }],
     { value: 479.9 }
@@ -265,14 +265,14 @@ test('CompletePayment reports the confirmed order total, not the line sum', () =
 
   assert.equal(sent, true)
   const call = onlyTrack()
-  assert.equal(call.event, 'CompletePayment')
+  assert.equal(call.event, 'Purchase')
   assert.equal(call.properties.value, 479.9)
   assert.equal(call.properties.order_id, 'SO-02481')
   assert.equal(call.properties.contents[0].price, 449.9)
 })
 
-test('CompletePayment passes event_id in the third argument, not as a property', () => {
-  ttqTrackCompletePayment('SO-02481', [{ catalogId: 'a', price: 10, quantity: 1 }], { value: 10 })
+test('Purchase passes event_id in the third argument, not as a property', () => {
+  ttqTrackPurchase('SO-02481', [{ catalogId: 'a', price: 10, quantity: 1 }], { value: 10 })
 
   const call = onlyTrack()
   assert.deepEqual(call.options, { event_id: 'SO-02481' })
@@ -286,8 +286,8 @@ test('the order event id is the order number verbatim, as Meta and OpenAI use', 
   assert.equal(buildTikTokOrderEventId('SO-02481'), 'SO-02481')
 })
 
-test('CompletePayment without an order number is not sent', () => {
-  assert.equal(ttqTrackCompletePayment('', [{ catalogId: 'a', price: 10 }], { value: 10 }), false)
+test('Purchase without an order number is not sent', () => {
+  assert.equal(ttqTrackPurchase('', [{ catalogId: 'a', price: 10 }], { value: 10 }), false)
   assert.equal(trackCalls.length, 0)
 })
 
@@ -344,9 +344,10 @@ test('identify uses TikTok field names', () => {
   assert.deepEqual(payload, {
     email: 'a@b.com',
     phone_number: '+972504487979',
-    // Case-preserved: a Firebase uid is case-sensitive and has to stay
-    // byte-identical to whatever a server-side event reports.
-    external_id: 'FirebaseUid123',
+    // Lower-cased, so it matches what lib/tiktok-events-api.ts hashes for the
+    // same person: sha256(lowercase(uid)). Meta keeps the raw case; TikTok
+    // must not, or the browser and server events describe two people.
+    external_id: 'firebaseuid123',
     first_name: 'dana',
     last_name: 'levi',
     city: 'tel aviv',
@@ -421,7 +422,7 @@ test('a missing pixel reports not-sent rather than throwing', () => {
 
   assert.equal(ttqTrackCompleteRegistration(), false)
   assert.equal(
-    ttqTrackCompletePayment('SO-99', [{ catalogId: 'a', price: 10, quantity: 1 }], { value: 10 }),
+    ttqTrackPurchase('SO-99', [{ catalogId: 'a', price: 10, quantity: 1 }], { value: 10 }),
     false
   )
   assert.equal(identifyTikTokUser({ email: 'a@b.com' }), false)
@@ -440,14 +441,14 @@ test('an SDK that throws does not throw into a shopper click handler', () => {
 
   assert.equal(ttqTrackCompleteRegistration(), false)
   assert.equal(
-    ttqTrackCompletePayment('SO-boom', [{ catalogId: 'a', price: 1, quantity: 1 }], { value: 1 }),
+    ttqTrackPurchase('SO-boom', [{ catalogId: 'a', price: 1, quantity: 1 }], { value: 1 }),
     false
   )
 })
 
 test('a thrown event is NOT recorded as sent, so a guard cannot mark it done', () => {
   throwOnTrack = true
-  const sent = ttqTrackCompletePayment('SO-1', [{ catalogId: 'a', price: 1, quantity: 1 }], {
+  const sent = ttqTrackPurchase('SO-1', [{ catalogId: 'a', price: 1, quantity: 1 }], {
     value: 1,
   })
 

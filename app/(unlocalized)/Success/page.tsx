@@ -14,7 +14,7 @@ import {
   hasOpenAiOrderBeenTracked,
   markOpenAiOrderTracked,
 } from '@/lib/openai-tracking-guard';
-import { ttqTrackCompletePayment } from '@/lib/tiktokPixel';
+import { ttqTrackPurchase } from '@/lib/tiktokPixel';
 import {
   hasTikTokOrderBeenTracked,
   markTikTokOrderTracked,
@@ -221,13 +221,15 @@ function SuccessPageContent() {
         }
 
         /**
-         * `CompletePayment`. Everything said above about where the amount comes
+         * `Purchase`. Everything said above about where the amount comes
          * from applies unchanged — TikTok takes it in shekels rather than
          * agorot, which `lib/tiktokPixel.ts` handles, and gets the order number
-         * as both `order_id` and the deterministic `event_id`.
+         * as both `order_id` and the deterministic `event_id`. The Cardcom
+         * webhook reports the same conversion server-side under that same name
+         * and id, so TikTok collapses the pair.
          */
         if (!alreadyReportedToTikTok) {
-          const tikTokSent = ttqTrackCompletePayment(orderNumber, orderItems, {
+          const tikTokSent = ttqTrackPurchase(orderNumber, orderItems, {
             currency: order.currency || 'ILS',
             value: typeof order.total === 'number' ? order.total : undefined,
           });

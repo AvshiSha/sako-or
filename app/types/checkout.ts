@@ -113,6 +113,24 @@ export interface CreateLowProfileRequest {
    * the server, not sent by the client.
    */
   termsAccepted: boolean;
+  /**
+   * TikTok attribution signals read from the shopper's browser, frozen onto the
+   * order so the Cardcom webhook can report a server-side `Purchase`.
+   *
+   * They have to travel on THIS request because it is the last one the
+   * shopper's own browser makes before the gateway: the webhook is a
+   * server-to-server call from Cardcom and can see none of them. See
+   * `lib/tiktok-attribution.ts`.
+   *
+   * Advisory only — nothing about the order, the amount or the stock depends on
+   * them, so a missing or junk value costs attribution quality and nothing else.
+   */
+  tiktok?: {
+    ttclid?: string;
+    ttp?: string;
+    externalId?: string;
+    url?: string;
+  };
 }
 
 export interface CreateLowProfileResponse {

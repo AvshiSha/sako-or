@@ -44,10 +44,10 @@ function AdminDashboard() {
       description: 'Update sale prices in bulk from CSV'
     },
     {
-      name: 'Export Meta Catalog',
+      name: 'Export Product Catalog',
       href: '/admin/export',
       icon: ArrowDownTrayIcon,
-      description: 'Download catalog CSV for Meta'
+      description: 'Download catalog CSV for Meta or TikTok'
     },
     {
       name: 'Manage Categories',

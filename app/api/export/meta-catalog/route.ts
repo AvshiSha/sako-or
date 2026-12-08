@@ -1,19 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { productService, type Product } from '@/lib/firebase'
 import { buildCatalogFeedId } from '@/lib/catalog-feed-id'
-
-function csvEscape(value: unknown): string {
-  if (value === null || value === undefined) return ''
-  const s = String(value)
-  if (/[",\n]/.test(s)) {
-    return '"' + s.replace(/"/g, '""') + '"'
-  }
-  return s
-}
-
-function buildRow(values: (string | number | null | undefined)[]): string {
-  return values.map(csvEscape).join(',')
-}
+import { buildCsvRow as buildRow, UTF8_BOM } from '@/lib/catalog-feed-csv'
 
 export async function GET(request: NextRequest) {
   // Server-side protection using API key
@@ -143,7 +131,7 @@ export async function GET(request: NextRequest) {
   }
 
   // Prepend UTF-8 BOM so Excel correctly recognizes Hebrew characters
-  const csv = '\uFEFF' + lines.join('\n')
+  const csv = UTF8_BOM + lines.join('\n')
 
   return new NextResponse(csv, {
     headers: {

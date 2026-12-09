@@ -1,7 +1,10 @@
 import 'server-only'
 
+import { FieldValue } from 'firebase-admin/firestore'
+
 import { adminDb } from '@/lib/firebase-admin'
 import type { Category } from '@/lib/firebase'
+import { auditShapeOf, resolveFieldPatches } from '@/lib/mcp/field-patch'
 
 /**
  * Server-side writes to the editorial/SEO fields of an existing category.
@@ -53,7 +56,18 @@ export async function listCategoriesAdmin(): Promise<CategoryRecord[]> {
 }
 
 export type CategoryUpdateOutcome =
-  | { ok: true; updatedAt: string }
+  | {
+      ok: true
+      updatedAt: string
+      /** What the document holds for each named field now; `null` where it was removed. */
+      saved: Record<string, unknown>
+      /** Fields removed from the document. */
+      cleared: string[]
+      /** The "after" picture for the audit diff, including removals. */
+      auditShape: Record<string, unknown>
+      /** Notes raised while merging, e.g. a legacy single-string value. */
+      warnings: string[]
+    }
   | { ok: false; reason: 'not_found' }
   | { ok: false; reason: 'conflict'; currentUpdatedAt: string }
 
@@ -69,6 +83,18 @@ export type CategoryUpdateOutcome =
  * document two people edit in the same hour, and requiring a token for a
  * one-field meta-description fix would mean a mandatory extra round trip for
  * every call. When a token is supplied it is enforced exactly as strictly.
+ *
+ * Language patches are merged **inside** the transaction, against the snapshot
+ * it read, rather than against a copy the tool layer read a moment earlier.
+ * That ordering is what makes a Hebrew-only write safe without a conflict
+ * token: with the merge outside, two calls landing together -- one setting
+ * Hebrew, one setting English -- would each write the other's language back to
+ * the value it had before, and the second would win with a stale half.
+ *
+ * A field whose last remaining language is cleared is deleted outright, which is
+ * what the admin form does with `deleteField()`. Keeping both writers in
+ * agreement means a category cleared through ChatGPT and one cleared in the
+ * admin panel leave the same document behind.
  */
 export async function updateCategorySeoAdmin(
   id: string,
@@ -88,9 +114,12 @@ export async function updateCategorySeoAdmin(
       return { ok: false as const, reason: 'conflict' as const, currentUpdatedAt }
     }
 
+    const resolved = resolveFieldPatches(current, fields, { deleteWhenEmpty: true })
+
     const updatedAt = new Date()
     tx.update(ref, {
-      ...fields,
+      ...resolved.writes,
+      ...Object.fromEntries(resolved.deletes.map((field) => [field, FieldValue.delete()])),
       updatedAt,
       // Separate from the blog model's `updatedBy`: the Category interface has
       // no such field, so naming it distinctly keeps it obvious that this is
@@ -98,7 +127,15 @@ export async function updateCategorySeoAdmin(
       seoUpdatedBy: options.actor,
       seoUpdatedVia: 'mcp',
     })
-    return { ok: true as const, updatedAt: updatedAt.toISOString() }
+
+    return {
+      ok: true as const,
+      updatedAt: updatedAt.toISOString(),
+      saved: resolved.saved,
+      cleared: resolved.deletes,
+      auditShape: auditShapeOf(current, resolved),
+      warnings: resolved.warnings,
+    }
   })
 }
 

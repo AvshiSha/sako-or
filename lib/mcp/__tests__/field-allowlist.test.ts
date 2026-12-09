@@ -12,6 +12,7 @@ import {
   readableFieldsFor,
   writableFieldsFor,
 } from '@/lib/mcp/field-allowlist'
+import { CATEGORY_SEO_FIELD_DOCS } from '@/lib/mcp/category-seo-fields'
 
 /**
  * Structural tests on the allowlists themselves.
@@ -98,15 +99,55 @@ test('category structure, visibility and commerce fields are not writable', () =
   }
 })
 
-test('the writable category set is exactly the six agreed fields', () => {
+test('the writable category set is exactly the seven fields the admin form exposes', () => {
+  // The same seven SEO/editorial inputs as the category form in
+  // app/(unlocalized)/admin/categories/page.tsx. If that form grows a field,
+  // this test is where the two surfaces are noticed to have drifted.
   assert.deepEqual([...CATEGORY_WRITABLE_FIELDS].sort(), [
     'contentTitle',
     'description',
     'image',
+    'pageHeading',
     'seoContent',
     'seoDescription',
     'seoTitle',
   ])
+})
+
+test('every writable category field is documented for the caller', () => {
+  // get_content returns CATEGORY_SEO_FIELD_DOCS as the editable surface, so a
+  // field added to the allowlist without an entry there would be writable and
+  // undiscoverable at the same time.
+  for (const field of CATEGORY_WRITABLE_FIELDS) {
+    assert.ok(
+      CATEGORY_SEO_FIELD_DOCS.some((doc) => doc.field === field),
+      `${field} is writable but has no description in CATEGORY_SEO_FIELD_DOCS`
+    )
+  }
+  for (const doc of CATEGORY_SEO_FIELD_DOCS) {
+    assert.ok(
+      (CATEGORY_WRITABLE_FIELDS as readonly string[]).includes(doc.field),
+      `${doc.field} is documented as editable but is not writable`
+    )
+  }
+})
+
+test('every documented field states what the page falls back to when it is cleared', () => {
+  // Clearing is half the brief, and "what happens to the page afterwards" is
+  // the part a caller cannot work out for itself.
+  for (const doc of CATEGORY_SEO_FIELD_DOCS) {
+    assert.ok(doc.rendersAs.length > 20, `${doc.field} has no rendersAs`)
+    assert.ok(doc.fallbackWhenEmpty.length > 20, `${doc.field} has no fallbackWhenEmpty`)
+  }
+})
+
+test('the H1 override is both readable and writable', () => {
+  // pageHeading is the strongest on-page ranking signal a collection page has
+  // and the fallback the <title> is composed from. It was in the admin form and
+  // missing here, which let an editor set a title that disagreed with a heading
+  // it could not reach.
+  assert.ok((CATEGORY_READABLE_FIELDS as readonly string[]).includes('pageHeading'))
+  assert.ok((CATEGORY_WRITABLE_FIELDS as readonly string[]).includes('pageHeading'))
 })
 
 test('content types are a closed set of two', () => {

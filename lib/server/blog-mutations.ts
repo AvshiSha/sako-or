@@ -2,6 +2,7 @@ import 'server-only'
 
 import { adminDb } from '@/lib/firebase-admin'
 import type { BlogArticle, BlogArticleStatus } from '@/lib/firebase'
+import { auditShapeOf, resolveFieldPatches } from '@/lib/mcp/field-patch'
 
 /**
  * Server-side blog writes, using the Admin SDK.
@@ -118,7 +119,14 @@ export async function createArticleAdmin(input: CreateArticleInput): Promise<str
 }
 
 export type UpdateOutcome =
-  | { ok: true; updatedAt: string }
+  | {
+      ok: true
+      updatedAt: string
+      /** What the document holds for each named field now. Empty on a schedule change. */
+      saved?: Record<string, unknown>
+      auditShape?: Record<string, unknown>
+      warnings?: string[]
+    }
   | { ok: false; reason: 'not_found' }
   | { ok: false; reason: 'conflict'; currentUpdatedAt: string }
 
@@ -132,6 +140,14 @@ export type UpdateOutcome =
  *
  * `expectedUpdatedAt` is required by the tool layer rather than optional here,
  * so there is no path that writes blind.
+ *
+ * Language patches are merged inside the transaction, for the same reason as on
+ * the category path (lib/server/category-seo-mutations.ts): an article whose
+ * Hebrew meta title was the only thing named in the call must keep the English
+ * one. Unlike a category, an emptied field is stored as an empty pair rather
+ * than removed -- that is the shape `createArticleAdmin` seeds and the admin
+ * editor expects, and changing it would change a document shape other readers
+ * rely on.
  */
 export async function updateArticleFieldsAdmin(
   id: string,
@@ -155,14 +171,22 @@ export async function updateArticleFieldsAdmin(
       }
     }
 
+    const resolved = resolveFieldPatches(current, fields, { deleteWhenEmpty: false })
+
     const updatedAt = new Date().toISOString()
     tx.update(ref, {
-      ...fields,
+      ...resolved.writes,
       updatedAt,
       updatedBy: options.actor,
       lastEditedVia: 'mcp',
     })
-    return { ok: true as const, updatedAt }
+    return {
+      ok: true as const,
+      updatedAt,
+      saved: resolved.saved,
+      auditShape: auditShapeOf(current, resolved),
+      warnings: resolved.warnings,
+    }
   })
 }
 

@@ -78,7 +78,38 @@ const localized = z
     he: z.string().describe('Hebrew text.').optional(),
     en: z.string().describe('English text.').optional(),
   })
-  .describe('A Hebrew/English pair. Supply at least one language.')
+  .describe(
+    'A Hebrew/English pair. Supply at least one language — the language you do not name keeps ' +
+      'its current value. Pass "" to clear one language.'
+  )
+
+/**
+ * A localized field that can also be edited one language at a time and cleared.
+ *
+ * The three states are distinct and the schema has to make all three
+ * expressible, because a model will reach for each of them:
+ *
+ *   - omit the field          -> both languages unchanged
+ *   - omit a language key     -> that language unchanged
+ *   - `""` or `null` for one  -> clear that language, keep the other
+ *   - `null` for the field    -> remove it in both languages
+ *
+ * `nullable()` on each half is not decoration. Told to clear the English meta
+ * title, a model sends `{ en: null }` about as often as `{ en: "" }`, and a
+ * schema that accepts only the string reads back as "this field cannot be
+ * cleared" rather than "spell it differently".
+ */
+const editableLocalized = z
+  .object({
+    he: z.string().nullable().optional().describe('Hebrew text. "" or null clears Hebrew only.'),
+    en: z.string().nullable().optional().describe('English text. "" or null clears English only.'),
+  })
+  .nullable()
+  .describe(
+    'A Hebrew/English pair. Name only the language you are changing — the other is left ' +
+      'exactly as it is. Pass "" or null for one language to clear that language, or null as ' +
+      'the whole field to remove it in both. Omit the field entirely to change nothing.'
+  )
 
 const BLOG_FIELD_SCHEMA = {
   title: localized.optional().describe('Article headline. Inline markup only (links, emphasis).'),
@@ -215,16 +246,26 @@ const handler = createMcpHandler(
       {
         title: 'Search SAKO-OR content',
         description:
-          'Search the blog articles and product categories you may edit. Returns ids, titles, ' +
-          'status and public URLs. This is the only way to discover a contentId — ids are not ' +
-          'guessable. Covers blog articles and categories only; it cannot see products, orders, ' +
-          'customers or anything else on the site.',
+          'Search the blog articles and product categories you may edit. This is the only way ' +
+          'to discover a contentId — ids are not guessable and are not the slug in the URL.\n\n' +
+          'Categories are matched on Hebrew name, English name, either slug, or the full ' +
+          'category path — a pasted collection URL works too. Every category result carries its ' +
+          'id, hierarchy level (0 category, 1 subcategory, 2 sub-subcategory), parent, full ' +
+          'path, breadcrumb in both languages, both public URLs, and which SEO fields already ' +
+          'hold copy in which language. Several categories share a name (each outlet page is ' +
+          'named after its full-price twin), so choose by breadcrumb or path, never by name.\n\n' +
+          'Covers blog articles and categories only; it cannot see products, orders, customers ' +
+          'or anything else on the site.',
         annotations: { readOnlyHint: true, openWorldHint: false },
         inputSchema: z.object({
           query: z
             .string()
             .optional()
-            .describe('Hebrew or English substring to match against titles, slugs and paths. Omit to list everything.'),
+            .describe(
+              'Hebrew or English substring to match against names, slugs and category paths — ' +
+                'e.g. "מגפיים", "boots", "women/shoes/boots", or a pasted collection URL. ' +
+                'Omit to list everything.'
+            ),
           contentTypes: z
             .array(z.enum(['blog_article', 'category']))
             .optional()
@@ -233,6 +274,14 @@ const handler = createMcpHandler(
             .enum(['draft', 'scheduled', 'published'])
             .optional()
             .describe('Blog articles only.'),
+          level: z
+            .number()
+            .int()
+            .optional()
+            .describe(
+              'Categories only: 0 for top-level categories, 1 for subcategories, 2 for ' +
+                'sub-subcategories. Omit for every level.'
+            ),
         }),
       },
       async (args, ctx) => {
@@ -249,8 +298,15 @@ const handler = createMcpHandler(
         description:
           'Read the editable fields of one blog article or category, plus its updatedAt. ' +
           'Always call this before an update: updatedAt is the conflict token that ' +
-          'update_blog_content requires, and it is how a concurrent edit by a human gets ' +
-          'detected instead of silently overwritten. ' +
+          'update_blog_content requires and update_category_seo accepts, and it is how a ' +
+          'concurrent edit by a human gets detected instead of silently overwritten.\n\n' +
+          'For a category the response carries the complete editable SEO surface, not just the ' +
+          'fields that happen to be filled: every writable field with its current Hebrew and ' +
+          'English value (null where nothing has been written), what it renders as, what the ' +
+          'page falls back to once it is cleared, and the rules for changing or clearing one ' +
+          'language without touching the other. It also carries the hierarchy — level, parent, ' +
+          'full path, breadcrumb, both public URLs — and whether the category is enabled, i.e. ' +
+          'whether that URL serves a page at all.\n\n' +
           'For an article the response also carries productCollection — the collection its ' +
           'product section draws from, or null when it has none.',
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -333,9 +389,11 @@ const handler = createMcpHandler(
       {
         title: 'Update blog article fields',
         description:
-          'Change specified fields of an article. Only the fields you pass are touched; ' +
-          'everything else is left alone — including its product collection, which keeps its ' +
-          'current value unless you pass productCollection explicitly. ' +
+          'Change specified fields of an article. Only the fields you pass are touched, and ' +
+          'within a localized field only the languages you pass — { "seoTitle": { "he": "..." } } ' +
+          'leaves the English meta title alone. Everything else is left alone, including its ' +
+          'product collection, which keeps its current value unless you pass productCollection ' +
+          'explicitly. ' +
           'Requires expectedUpdatedAt from get_content. ' +
           'This tool cannot change publication status — use schedule_blog_post for that.',
         annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -361,33 +419,88 @@ const handler = createMcpHandler(
     server.registerTool(
       'update_category_seo',
       {
-        title: 'Update category SEO text',
+        title: 'Add, edit or clear category SEO content',
         description:
-          'Edit the editorial and SEO text of an existing product category. Cannot create or ' +
-          'delete a category, and cannot change its structure, visibility, ordering, slug, name ' +
-          'or product assignments — those fields are rejected.',
+          'Write the SEO and editorial content of an existing product category at any level — ' +
+          'category, subcategory or sub-subcategory. Covers every SEO field the admin panel ' +
+          'exposes: pageHeading (the H1), seoTitle, seoDescription, contentTitle, seoContent, ' +
+          'description and image.\n\n' +
+          'Partial in both directions. Only the fields you name change, and within a field only ' +
+          'the languages you name change: { "seoTitle": { "he": "..." } } rewrites the Hebrew ' +
+          'meta title and leaves the English one untouched. To clear, pass "" or null for one ' +
+          'language, or null as the whole field to remove it in both — a field with no text left ' +
+          'in either language is removed from the category, which is what the admin panel does. ' +
+          'Omitting a field or a language never changes it.\n\n' +
+          'Call get_content first: it returns every editable field, its current value in both ' +
+          'languages, what each one does on the page, what the page falls back to once it is ' +
+          'cleared, and the updatedAt to pass back as expectedUpdatedAt. The response reports ' +
+          'the saved values, which fields were cleared, and the new updatedAt.\n\n' +
+          'Cannot create or delete a category, and cannot change its structure, visibility, ' +
+          'ordering, slug, name, level, parent or product assignments — those fields are ' +
+          'rejected by name.',
         annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
         inputSchema: z.looseObject({
-          id: z.string().describe('Category id from search_content.'),
+          id: z.string().describe('Category id from search_content or get_content. Not the slug.'),
           expectedUpdatedAt: z
             .string()
             .optional()
-            .describe('Optional conflict token from get_content.'),
-          contentTitle: localized
+            .describe(
+              'The updatedAt from get_content. Optional, but pass it: with it, an edit somebody ' +
+                'made in the admin panel since you read the category aborts the write with ' +
+                'CONFLICT instead of being overwritten.'
+            ),
+          pageHeading: editableLocalized
             .optional()
-            .describe('H2 heading above the editorial block on the collection page.'),
-          seoContent: localized
+            .describe(
+              'The visible H1 of the collection page, overriding the heading composed from the ' +
+                'category name. Plain text. Cleared, the composed heading returns ' +
+                '("מגפיים לנשים") — which is also what the <title> falls back to when seoTitle ' +
+                'is empty.'
+            ),
+          seoTitle: editableLocalized
             .optional()
-            .describe('Editorial HTML shown at the bottom of the collection page.'),
-          seoTitle: localized.optional().describe('Meta title for the collection page.'),
-          seoDescription: localized.optional().describe('Meta description for the collection page.'),
-          description: localized
+            .describe(
+              'Meta title (<title> and og:title). Aim for 45-60 characters including the ' +
+                '" | SAKO-OR" suffix the site appends. Cleared, it falls back to the page ' +
+                'heading plus that suffix.'
+            ),
+          seoDescription: editableLocalized
             .optional()
-            .describe('Legacy field, not rendered on the page. Only a meta-description fallback.'),
+            .describe(
+              'Meta description and og:description. Aim for 140-160 characters. Cleared, it ' +
+                'falls back to `description` in the same language, then to a sentence composed ' +
+                'from the heading. Never to the other language.'
+            ),
+          contentTitle: editableLocalized
+            .optional()
+            .describe(
+              'H2 heading above the editorial block at the bottom of the collection page. ' +
+                'Inline markup only. It renders only when seoContent in the same language has ' +
+                'text — on its own it shows nothing.'
+            ),
+          seoContent: editableLocalized
+            .optional()
+            .describe(
+              'Editorial HTML block at the bottom of the collection page: paragraphs, h2/h3, ' +
+                'lists, links, tables, blockquote, images. Anything else is stripped. Clearing ' +
+                'it removes the whole section for that language, its contentTitle heading ' +
+                'included. Hebrew text is kept as-is; do not add dir attributes.'
+            ),
+          description: editableLocalized
+            .optional()
+            .describe(
+              'Not rendered on the page. Only the meta-description fallback used when ' +
+                'seoDescription is empty.'
+            ),
           image: z
             .string()
+            .nullable()
             .optional()
-            .describe('Social preview image URL from upload_article_image.'),
+            .describe(
+              'Social preview (og:image) for the collection page. Must be a URL returned by ' +
+                'upload_article_image; no other host is accepted. One image serves both ' +
+                'languages. Pass null or "" to remove it and fall back to the SAKO-OR logo.'
+            ),
         }),
       },
       async (args, ctx) => {
@@ -503,14 +616,26 @@ const handler = createMcpHandler(
   {
     serverInfo: { name: 'sako-or-seo-content', version: '1.0.0' },
     instructions:
-      'SEO content tools for the SAKO-OR store. Scope: blog articles, the editorial/SEO text of ' +
-      'existing product categories, images for those, and which collection a blog article\'s ' +
-      'product section draws from. Nothing else on the site is reachable: no product, price, ' +
-      'stock level, category structure or collection membership can be changed by any tool here.\n\n' +
+      'SEO content tools for the SAKO-OR store. Scope: blog articles, the SEO and editorial ' +
+      'content of existing product categories at all three levels, images for those, and which ' +
+      'collection a blog article\'s product section draws from. Nothing else on the site is ' +
+      'reachable: no product, price, stock level, category structure or collection membership ' +
+      'can be changed by any tool here.\n\n' +
       'Workflow: search_content to find a record, get_content to read it and obtain its ' +
       'updatedAt, then create_blog_draft / update_blog_content / update_category_seo. Upload ' +
       'images with upload_article_image and use the URL it returns — no other image host is ' +
       'accepted. schedule_blog_post queues an article; the site publishes it on its own timer.\n\n' +
+      'Category SEO: the editable fields are pageHeading (the H1), seoTitle, seoDescription, ' +
+      'contentTitle, seoContent, description and image — the same set the admin panel exposes, ' +
+      'for categories, subcategories and sub-subcategories alike. Category names repeat across ' +
+      'the tree, so identify one by the breadcrumb or path in the search result, not by name. ' +
+      'Writes are partial in both directions: only the fields you name change, and within a ' +
+      'field only the languages you name change. Clear one language with "" or null, or a whole ' +
+      'field with null; a field left with no text in either language is removed from the ' +
+      'category, exactly as the admin panel removes it. A cleared field falls back to composed ' +
+      'copy in its own language — never to the other language — and get_content states the ' +
+      'fallback for each field before you clear it. Successful writes flush the two collection ' +
+      'URLs, so the page, its metadata and its editorial block update immediately.\n\n' +
       `Blog featured and Open Graph images are ${BLOG_IMAGE_WIDTH}x${BLOG_IMAGE_HEIGHT}. Upload ` +
       'them at that size, or larger with the same proportions; upload_article_image reports the ' +
       'dimensions it actually stored, and refuses anything it would have to enlarge or crop ' +

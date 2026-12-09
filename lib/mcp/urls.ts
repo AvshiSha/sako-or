@@ -34,6 +34,23 @@ export function categoryPublicUrl(path: string, locale: string = PRIMARY_LOCALE)
   return `${getIssuer()}/${locale}/collection/${path}`
 }
 
+/**
+ * The paths to flush after a category SEO edit. Both locales.
+ *
+ * The same two paths the admin category form sends to /api/admin/revalidate
+ * (see the submit handler in app/(unlocalized)/admin/categories/page.tsx), so
+ * an edit made through ChatGPT and one made in the admin panel invalidate the
+ * same thing. The collection route renders per request today -- it reads
+ * `searchParams`, so nothing in `generateStaticParams` is actually served from
+ * the prerender cache -- but the flush is still the correct call to make: it
+ * costs nothing, and the day a `revalidate` or a cached data wrapper is added
+ * to that route, an edit that did not flush would sit invisible behind it.
+ */
+export function categoryRevalidationPaths(path: string): string[] {
+  if (!path) return []
+  return [`/${PRIMARY_LOCALE}/collection/${path}`, `/${SECONDARY_LOCALE}/collection/${path}`]
+}
+
 /** The paths to flush after a publish. Both locales, listing and article. */
 export function articleRevalidationPaths(slug: string): string[] {
   const paths = [`/${PRIMARY_LOCALE}/news`, `/${SECONDARY_LOCALE}/news`]

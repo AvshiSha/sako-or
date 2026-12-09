@@ -69,6 +69,28 @@ async function makePng(width: number, height: number): Promise<Buffer> {
   return sharpLib(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer()
 }
 
+/**
+ * The page's rendered markup, with the RSC payload removed.
+ *
+ * Necessary, and the reason is a trap worth writing down: the collection page
+ * passes the **entire category list** to its client component, so Next embeds
+ * every category's seoTitle, seoContent and contentTitle -- in both languages --
+ * inside the `self.__next_f.push(...)` scripts of every collection page. A
+ * plain `html.includes(text)` therefore matches copy that is nowhere on the
+ * screen, and said the Hebrew editorial block was rendering on the English
+ * page when it was not. Stripping the scripts cuts 1.5 MB of HTML down to the
+ * 460 KB a crawler actually reads.
+ */
+function renderedMarkup(html: string): string {
+  return html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '')
+}
+
+async function fetchRendered(url: string): Promise<string> {
+  const response = await fetch(url)
+  expect(response.ok, `GET ${url} returned ${response.status}`)
+  return renderedMarkup(await response.text())
+}
+
 async function check(label: string, fn: () => Promise<string | void>) {
   try {
     const detail = await fn()
@@ -285,6 +307,17 @@ async function main() {
   let collectionId: string | null = null
   /** Storage paths this run uploaded, so the bucket is left as it was found. */
   const uploadedPaths = new Set<string>()
+  /**
+   * The category documents the SEO cases write to, exactly as they were found.
+   *
+   * These are real production categories with real live pages on them -- there
+   * is no fixture category to edit and creating one would be a worse thing to
+   * do to the storefront than editing one for a few seconds. Every field the
+   * cases touch is snapshotted here before the first write and restored in the
+   * `finally` block, including `updatedAt` (which the sitemap publishes as
+   * lastModified) and the two provenance fields the MCP path stamps.
+   */
+  const categorySnapshots = new Map<string, Record<string, unknown>>()
 
   try {
     // ── Protocol ──────────────────────────────────────────────────────────
@@ -1340,9 +1373,464 @@ async function main() {
         expect(result.status === 'draft', `expected draft, got ${result.status}`)
         return 'back to draft'
       })
+
+      // ── Category SEO, at all three levels ───────────────────────────────
+      //
+      // Driven through the real protocol against real categories, because the
+      // things that broke here cannot be seen from a unit test: a Hebrew-only
+      // write erasing the English value is a property of how Firestore replaces
+      // a map, and whether the storefront picks the new copy up is a property
+      // of the page.
+      section('Category SEO (category / subcategory / sub-subcategory)')
+
+      const { adminDb: db } = await import('@/lib/firebase-admin')
+      const CATEGORY_SEO_FIELDS = [
+        'pageHeading',
+        'seoTitle',
+        'seoDescription',
+        'contentTitle',
+        'seoContent',
+        'description',
+        'image',
+      ] as const
+
+      /** Snapshot every field the cases can touch, once per category. */
+      async function snapshot(id: string): Promise<void> {
+        if (categorySnapshots.has(id)) return
+        const data = (await db.collection('categories').doc(id).get()).data() ?? {}
+        const kept: Record<string, unknown> = {}
+        for (const field of [...CATEGORY_SEO_FIELDS, 'updatedAt', 'seoUpdatedBy', 'seoUpdatedVia']) {
+          kept[field] = data[field]
+        }
+        categorySnapshots.set(id, kept)
+      }
+
+      async function storedCategory(id: string): Promise<Record<string, unknown>> {
+        return (await db.collection('categories').doc(id).get()).data() ?? {}
+      }
+
+      /** The three levels of one branch, found the way a caller would find them. */
+      const levels: Array<{ level: number; path: string; id: string }> = []
+
+      await check('search_content finds a category at each of the three levels', async () => {
+        for (const [level, path] of [
+          [0, 'women'],
+          [1, 'women/shoes'],
+          [2, 'women/shoes/boots'],
+        ] as const) {
+          const result = await w.call('search_content', {
+            contentTypes: ['category'],
+            query: path,
+            level,
+          })
+          expect(result.ok, `search failed: ${result.rawText}`)
+          const hits = (result.data as {
+            results: Array<{
+              contentId: string
+              category: {
+                level: number
+                levelName: string
+                path: string
+                parentId: string | null
+                parentPath: string | null
+                breadcrumb: { he: string; en: string }
+                urls: { he: string; en: string }
+              }
+            }>
+          }).results
+          const hit = hits.find((entry) => entry.category?.path === path)
+          expect(Boolean(hit), `${path} not found at level ${level}`)
+          expect(hit!.category.level === level, `${path} reported level ${hit!.category.level}`)
+          expect(Boolean(hit!.category.breadcrumb.he), `${path} has no Hebrew breadcrumb`)
+          expect(
+            hit!.category.urls.he.includes(`/he/collection/${path}`),
+            `bad he URL: ${hit!.category.urls.he}`
+          )
+          expect(
+            level === 0 ? hit!.category.parentId === null : Boolean(hit!.category.parentId),
+            `${path} parent is ${hit!.category.parentId}`
+          )
+          if (level > 0) {
+            expect(
+              path.startsWith(`${hit!.category.parentPath}/`),
+              `${path} parentPath is ${hit!.category.parentPath}`
+            )
+          }
+          levels.push({ level, path, id: hit!.contentId })
+        }
+        return levels.map((entry) => `L${entry.level} ${entry.path}`).join(', ')
+      })
+
+      await check('a Hebrew name and a pasted collection URL find the same category', async () => {
+        const target = levels.find((entry) => entry.level === 2)!
+        for (const query of ['מגפיים', `${BASE}/he/collection/${target.path}`]) {
+          const result = await w.call('search_content', { contentTypes: ['category'], query })
+          expect(result.ok, `search failed for ${query}: ${result.rawText}`)
+          const hits = (result.data as { results: Array<{ contentId: string }> }).results
+          expect(
+            hits.some((hit) => hit.contentId === target.id),
+            `"${query}" missed ${target.path}`
+          )
+        }
+        return 'Hebrew name and pasted URL both resolve'
+      })
+
+      await check('search distinguishes two categories that share a name', async () => {
+        // Each outlet page is named after its full-price twin, so a name alone
+        // is ambiguous. The breadcrumbs must not be.
+        const result = await w.call('search_content', { contentTypes: ['category'], query: 'מגפיים' })
+        const hits = (result.data as {
+          results: Array<{ title: string; category: { path: string; breadcrumb: { he: string } } }>
+        }).results
+        const sameName = hits.filter((hit) => hit.title === 'מגפיים')
+        if (sameName.length < 2) return 'only one category named מגפיים in this data'
+        const breadcrumbs = new Set(sameName.map((hit) => hit.category.breadcrumb.he))
+        expect(
+          breadcrumbs.size === sameName.length,
+          `${sameName.length} categories share a name and ${breadcrumbs.size} breadcrumbs`
+        )
+        return `${sameName.length} same-named categories, all distinguishable`
+      })
+
+      await check('get_content returns the complete editable SEO surface', async () => {
+        for (const target of levels) {
+          const result = await w.call('get_content', {
+            contentType: 'category',
+            contentId: target.id,
+          })
+          expect(result.ok, `read failed for ${target.path}: ${result.rawText}`)
+          const data = result.data as {
+            editableFields: Array<{ field: string; current: unknown; fallbackWhenEmpty: string }>
+            writeSemantics: Record<string, unknown>
+            category: { level: number; path: string }
+          }
+          const names = data.editableFields.map((entry) => entry.field).sort()
+          expect(
+            JSON.stringify(names) === JSON.stringify([...CATEGORY_SEO_FIELDS].sort()),
+            `${target.path} exposed ${JSON.stringify(names)}`
+          )
+          // Present whether or not it is filled: an absent key reads as "this
+          // integration cannot see that field".
+          for (const entry of data.editableFields) {
+            expect('current' in entry, `${entry.field} has no current value`)
+            expect(Boolean(entry.fallbackWhenEmpty), `${entry.field} has no fallback stated`)
+          }
+          expect(Boolean(data.writeSemantics), 'the clearing contract was not returned')
+          expect(data.category.level === target.level, `${target.path} level mismatch`)
+          expect(Boolean(result.updatedAt), 'no conflict token was returned')
+        }
+        return `7 editable fields at all ${levels.length} levels`
+      })
+
+      for (const target of levels) {
+        const label = `L${target.level} ${target.path}`
+
+        await check(`${label}: both languages can be written together`, async () => {
+          await snapshot(target.id)
+          const before = await w.call('get_content', {
+            contentType: 'category',
+            contentId: target.id,
+          })
+          const result = await w.call('update_category_seo', {
+            id: target.id,
+            expectedUpdatedAt: before.updatedAt,
+            seoTitle: { he: `בדיקה עברית ${target.level}`, en: `Verify EN ${target.level}` },
+            seoDescription: { he: `תיאור עברית ${target.level}`, en: `Description EN ${target.level}` },
+          })
+          expect(result.ok, `write failed: ${result.rawText}`)
+          const saved = (result.data as { saved: Record<string, { he: string; en: string }> }).saved
+          expect(saved.seoTitle.he === `בדיקה עברית ${target.level}`, 'he not saved')
+          expect(saved.seoTitle.en === `Verify EN ${target.level}`, 'en not saved')
+          expect(Boolean(result.updatedAt), 'no new updatedAt was returned')
+          return 'seoTitle and seoDescription set in both languages'
+        })
+
+        await check(`${label}: a Hebrew-only update leaves English untouched`, async () => {
+          const result = await w.call('update_category_seo', {
+            id: target.id,
+            seoTitle: { he: `עברית בלבד ${target.level}` },
+          })
+          expect(result.ok, `write failed: ${result.rawText}`)
+
+          const stored = await storedCategory(target.id)
+          const title = stored.seoTitle as { he: string; en: string }
+          expect(title.he === `עברית בלבד ${target.level}`, `he is ${title.he}`)
+          expect(
+            title.en === `Verify EN ${target.level}`,
+            `THE ENGLISH VALUE WAS LOST: ${JSON.stringify(title.en)}`
+          )
+          // And the field the call did not mention is untouched.
+          const description = stored.seoDescription as { he: string; en: string }
+          expect(description.en === `Description EN ${target.level}`, 'an unrelated field changed')
+          return 'Hebrew rewritten, English and seoDescription intact'
+        })
+
+        await check(`${label}: an English-only update leaves Hebrew untouched`, async () => {
+          const result = await w.call('update_category_seo', {
+            id: target.id,
+            seoTitle: { en: `English only ${target.level}` },
+          })
+          expect(result.ok, `write failed: ${result.rawText}`)
+          const title = (await storedCategory(target.id)).seoTitle as { he: string; en: string }
+          expect(title.en === `English only ${target.level}`, `en is ${title.en}`)
+          expect(
+            title.he === `עברית בלבד ${target.level}`,
+            `THE HEBREW VALUE WAS LOST: ${JSON.stringify(title.he)}`
+          )
+          return 'English rewritten, Hebrew intact'
+        })
+
+        await check(`${label}: one language can be cleared on its own`, async () => {
+          const result = await w.call('update_category_seo', {
+            id: target.id,
+            seoTitle: { en: '' },
+          })
+          expect(result.ok, `clear failed: ${result.rawText}`)
+          const title = (await storedCategory(target.id)).seoTitle as { he: string; en: string }
+          expect(title.en === '', `en is ${JSON.stringify(title.en)}`)
+          expect(title.he === `עברית בלבד ${target.level}`, 'Hebrew was lost by clearing English')
+          return 'English cleared, Hebrew kept'
+        })
+
+        await check(`${label}: null removes the field in both languages`, async () => {
+          const result = await w.call('update_category_seo', {
+            id: target.id,
+            seoTitle: null,
+          })
+          expect(result.ok, `clear failed: ${result.rawText}`)
+          const cleared = (result.data as { clearedFields: string[] }).clearedFields
+          expect(cleared.includes('seoTitle'), `clearedFields is ${JSON.stringify(cleared)}`)
+
+          const stored = await storedCategory(target.id)
+          expect(
+            stored.seoTitle === undefined,
+            `the field is still there: ${JSON.stringify(stored.seoTitle)}`
+          )
+          // The admin form clears by deleting the field too, so the two writers
+          // leave the same document behind.
+          expect(stored.seoDescription !== undefined, 'an unrelated field was removed as well')
+          return 'seoTitle deleted, seoDescription kept'
+        })
+
+        await check(`${label}: a stale conflict token aborts the write`, async () => {
+          const before = await storedCategory(target.id)
+          const result = await w.call('update_category_seo', {
+            id: target.id,
+            expectedUpdatedAt: '2020-01-01T00:00:00.000Z',
+            seoDescription: { he: 'לא אמור להיכתב' },
+          })
+          expect(!result.ok, 'a stale token was accepted')
+          expect(result.errorCode === 'CONFLICT', `expected CONFLICT, got ${result.errorCode}`)
+          const after = await storedCategory(target.id)
+          expect(
+            JSON.stringify(after.seoDescription) === JSON.stringify(before.seoDescription),
+            'the refused write still changed the document'
+          )
+          return 'CONFLICT, nothing written'
+        })
+      }
+
+      await check('the H1 override reaches the rendered page, and clearing it restores the composed heading', async () => {
+        // The end of the chain: Firestore -> resolveCollectionHeading ->
+        // server-rendered <h1>. The collection route renders per request, so
+        // this reads the live page rather than waiting on a cache.
+        const target = levels.find((entry) => entry.level === 2)!
+        await snapshot(target.id)
+
+        const probe = `כותרת אימות ${Date.now()}`
+        const set = await w.call('update_category_seo', {
+          id: target.id,
+          pageHeading: { he: probe },
+        })
+        expect(set.ok, `write failed: ${set.rawText}`)
+
+        const page = await fetchRendered(`${BASE}/he/collection/${target.path}`)
+        expect(
+          new RegExp(`<h1[^>]*>[^<]*${probe}`).test(page),
+          'the H1 override is not inside the rendered <h1>'
+        )
+
+        const cleared = await w.call('update_category_seo', { id: target.id, pageHeading: null })
+        expect(cleared.ok, `clear failed: ${cleared.rawText}`)
+        const after = await fetchRendered(`${BASE}/he/collection/${target.path}`)
+        expect(!after.includes(probe), 'the cleared override is still rendered')
+        expect(
+          /<h1[^>]*>[^<]*מגפיים/.test(after),
+          'the composed Hebrew heading did not come back'
+        )
+        return 'H1 set, rendered, cleared, composed heading restored'
+      })
+
+      await check('seoTitle reaches the <title>, and clearing it restores the composed title', async () => {
+        const target = levels.find((entry) => entry.level === 2)!
+        await snapshot(target.id)
+
+        const probe = `אימות כותרת מטא ${Date.now()}`
+        const set = await w.call('update_category_seo', {
+          id: target.id,
+          seoTitle: { he: probe },
+        })
+        expect(set.ok, `write failed: ${set.rawText}`)
+        const page = await fetchRendered(`${BASE}/he/collection/${target.path}`)
+        expect(page.includes(`<title>${probe}`), 'the meta title is not in the rendered <title>')
+
+        const cleared = await w.call('update_category_seo', { id: target.id, seoTitle: null })
+        expect(cleared.ok, `clear failed: ${cleared.rawText}`)
+        const after = await fetchRendered(`${BASE}/he/collection/${target.path}`)
+        expect(!after.includes(probe), 'the cleared meta title is still rendered')
+        expect(/<title>[^<]*SAKO-OR/.test(after), 'no composed title came back')
+        return '<title> set, cleared, composed title restored'
+      })
+
+      await check('the editorial block appears and disappears with seoContent', async () => {
+        const target = levels.find((entry) => entry.level === 1)!
+        await snapshot(target.id)
+
+        const heading = `מדריך אימות ${Date.now()}`
+        const body = `פסקת אימות ${Date.now()}`
+        const set = await w.call('update_category_seo', {
+          id: target.id,
+          contentTitle: { he: heading },
+          seoContent: { he: `<p>${body}</p><script>alert(1)</script>` },
+        })
+        expect(set.ok, `write failed: ${set.rawText}`)
+        expect(
+          (set.warnings ?? []).some((warning) => /markup/i.test(warning)),
+          `a stripped script tag should be reported: ${JSON.stringify(set.warnings)}`
+        )
+
+        const stored = await storedCategory(target.id)
+        const content = stored.seoContent as { he: string }
+        expect(!content.he.includes('<script'), 'a script tag was stored')
+
+        const page = await fetchRendered(`${BASE}/he/collection/${target.path}`)
+        expect(page.includes(body), 'the editorial body is not on the page')
+        expect(page.includes(heading), 'the editorial heading is not on the page')
+
+        // Clearing the body removes the section, heading included -- the block is
+        // gated on seoContent alone, and contentTitle is still stored.
+        const cleared = await w.call('update_category_seo', { id: target.id, seoContent: null })
+        expect(cleared.ok, `clear failed: ${cleared.rawText}`)
+        expect(
+          ((await storedCategory(target.id)).contentTitle as { he?: string })?.he?.includes(heading),
+          'contentTitle should still be stored — only seoContent was cleared'
+        )
+        const after = await fetchRendered(`${BASE}/he/collection/${target.path}`)
+        expect(!after.includes(body), 'the cleared editorial body is still rendered')
+        expect(!after.includes(heading), 'the heading of a removed section is still rendered')
+        return 'section rendered, then removed with its heading'
+      })
+
+      await check('the English page is unaffected by a Hebrew-only editorial block', async () => {
+        const target = levels.find((entry) => entry.level === 1)!
+        const body = `פסקה עברית בלבד ${Date.now()}`
+        const set = await w.call('update_category_seo', {
+          id: target.id,
+          seoContent: { he: `<p>${body}</p>` },
+        })
+        expect(set.ok, `write failed: ${set.rawText}`)
+
+        const he = await fetchRendered(`${BASE}/he/collection/${target.path}`)
+        const en = await fetchRendered(`${BASE}/en/collection/${target.path}`)
+        expect(he.includes(body), 'the Hebrew page is missing its own copy')
+        expect(!en.includes(body), 'the English page rendered the Hebrew copy')
+        return 'Hebrew copy on /he only — no cross-language fallback'
+      })
+
+      await check('a successful write reports the two collection URLs it flushed', async () => {
+        const target = levels.find((entry) => entry.level === 2)!
+        const result = await w.call('update_category_seo', {
+          id: target.id,
+          description: { he: 'תיאור אימות' },
+        })
+        expect(result.ok, `write failed: ${result.rawText}`)
+        const revalidated = (result.data as { revalidated: string[] }).revalidated
+        expect(
+          revalidated.includes(`/he/collection/${target.path}`) &&
+            revalidated.includes(`/en/collection/${target.path}`),
+          `revalidated ${JSON.stringify(revalidated)}`
+        )
+        return revalidated.join(', ')
+      })
+
+      await check('a category image must come from upload_article_image, and can be cleared', async () => {
+        const target = levels.find((entry) => entry.level === 2)!
+        await snapshot(target.id)
+
+        const refused = await w.call('update_category_seo', {
+          id: target.id,
+          image: 'https://evil.test/a.jpg',
+        })
+        expect(!refused.ok, 'an external image host was accepted')
+
+        const upload = await w.call('upload_article_image', {
+          altHe: 'תמונת קטגוריה',
+          altEn: 'Category image',
+          imageBase64: (await makePng(1200, 628)).toString('base64'),
+          mimeType: 'image/png',
+        })
+        expect(upload.ok, `upload failed: ${upload.rawText}`)
+        if (upload.contentId) uploadedPaths.add(upload.contentId)
+
+        const set = await w.call('update_category_seo', { id: target.id, image: upload.url })
+        expect(set.ok, `write failed: ${set.rawText}`)
+        expect((await storedCategory(target.id)).image === upload.url, 'the image was not stored')
+
+        const cleared = await w.call('update_category_seo', { id: target.id, image: null })
+        expect(cleared.ok, `clear failed: ${cleared.rawText}`)
+        expect((await storedCategory(target.id)).image === undefined, 'the image was not removed')
+        return 'external host refused, uploaded image set, then removed'
+      })
+
+      await check('no category write touched structure, visibility or ordering', async () => {
+        // The permission boundary, asserted against the documents rather than
+        // inferred from the schema -- after a few dozen writes have landed on
+        // all three of them.
+        for (const target of levels) {
+          const stored = await storedCategory(target.id)
+          const original = categorySnapshots.get(target.id)
+          if (!original) continue
+          expect(stored.path === target.path, `${target.path}: path changed to ${stored.path}`)
+          expect(stored.level === target.level, `${target.path}: level changed`)
+          expect(stored.isEnabled === true, `${target.path}: visibility changed`)
+          expect(typeof stored.sortOrder === 'number', `${target.path}: sortOrder was removed`)
+          expect(Boolean(stored.name), `${target.path}: the name was removed`)
+          expect(stored.seoUpdatedVia === 'mcp', `${target.path}: provenance was not stamped`)
+        }
+        return 'path, level, name, visibility and ordering all unchanged'
+      })
     }
   } finally {
     section('Cleanup')
+
+    if (categorySnapshots.size > 0) {
+      // Restored field by field rather than by overwriting the document: a
+      // category carries structure, merchandising references and ordering this
+      // script never read, and a whole-document `set` would be the one way this
+      // verification could do real damage. A field that was absent is deleted
+      // again; `updatedAt` goes back to the stored instant so the sitemap's
+      // lastModified is restored too.
+      try {
+        const { adminDb } = await import('@/lib/firebase-admin')
+        const { FieldValue } = await import('firebase-admin/firestore')
+        for (const [id, fields] of categorySnapshots) {
+          const payload: Record<string, unknown> = {}
+          for (const [field, value] of Object.entries(fields)) {
+            payload[field] = value === undefined ? FieldValue.delete() : value
+          }
+          await adminDb.collection('categories').doc(id).update(payload)
+        }
+        console.log(
+          `  Restored ${categorySnapshots.size} category document(s) to their original SEO values.`
+        )
+      } catch (error) {
+        console.error(
+          '  COULD NOT RESTORE THE CATEGORY DOCUMENTS. Their SEO fields still hold verification ' +
+            'text — fix them in /admin/categories.',
+          error
+        )
+      }
+    }
 
     if (uploadedPaths.size > 0) {
       // The image cases upload real files now, not a 1x1 placeholder, and the

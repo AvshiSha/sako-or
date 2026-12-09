@@ -1,9 +1,17 @@
 import 'server-only'
 
+import { revalidatePath } from 'next/cache'
+
 import {
   BLOG_WRITABLE_FIELDS,
   CATEGORY_WRITABLE_FIELDS,
 } from '@/lib/mcp/field-allowlist'
+import { resolveFieldPatches } from '@/lib/mcp/field-patch'
+import {
+  categoryContext,
+  describeCategory,
+  indexCategories,
+} from '@/lib/mcp/category-tree'
 import {
   McpValidationError,
   parseFieldPayload,
@@ -22,7 +30,12 @@ import { getIssuer } from '@/lib/mcp/oauth/config'
 import { changedFieldNames, recordAudit, snapshotArticleRevision } from '@/lib/mcp/audit'
 import { consumeUpload } from '@/lib/mcp/rate-limit'
 import { importArticleImage } from '@/lib/mcp/image-import'
-import { articlePublicUrl, articlePublicUrls, categoryPublicUrl } from '@/lib/mcp/urls'
+import {
+  articlePublicUrl,
+  articlePublicUrls,
+  categoryPublicUrl,
+  categoryRevalidationPaths,
+} from '@/lib/mcp/urls'
 import type { McpToolResult } from '@/lib/mcp/responses'
 import type { McpAuthContext } from '@/lib/mcp/auth'
 import { parseScheduleTime } from '@/lib/blog-schedule'
@@ -36,8 +49,8 @@ import {
   updateArticleFieldsAdmin,
 } from '@/lib/server/blog-mutations'
 import {
-  getCategoryAdmin,
   getCategoryRawAdmin,
+  listCategoriesAdmin,
   toIsoString,
   updateCategorySeoAdmin,
 } from '@/lib/server/category-seo-mutations'
@@ -178,12 +191,19 @@ export async function createBlogDraft(
   const { fields: rawFields, sourceRef, slug: rawSlug } = splitCreateInput(input)
 
   const slug = validateSlug(rawSlug)
-  const { fields, warnings } = parseFieldPayload(
+  const { fields: patched, warnings } = parseFieldPayload(
     rawFields,
     BLOG_WRITABLE_FIELDS,
     'create_blog_draft',
     getIssuer()
   )
+
+  // A create has nothing to merge against, so the patches are resolved here
+  // against an empty document: a language the caller did not supply becomes ''
+  // in the new article, which is the shape createArticleAdmin seeds anyway.
+  // Resolving before the completeness check matters too -- validateReadyToPublish
+  // reads field values, and a patch is not one.
+  const fields = resolveFieldPatches({}, patched, { deleteWhenEmpty: false }).writes
 
   // Idempotency, before anything is written. A retried import -- which is the
   // normal case when a tool call times out on the client but succeeded here --
@@ -396,7 +416,7 @@ export async function updateBlogContent(
     contentType: 'blog_article',
     contentId: id.trim(),
     actor: ctx.auth.email,
-    changedFields: changedFieldNames(before, fields),
+    changedFields: changedFieldNames(before, outcome.auditShape ?? fields),
     via: 'mcp',
     requestId: ctx.requestId,
   })
@@ -410,9 +430,12 @@ export async function updateBlogContent(
     status: current.status,
     url: articlePublicUrl(slug),
     updatedAt: outcome.updatedAt,
-    warnings: [...warnings, ...collection.warnings],
+    warnings: [...warnings, ...collection.warnings, ...(outcome.warnings ?? [])],
     data: {
-      updatedFields: Object.keys(fields).sort(),
+      updatedFields: Object.keys(outcome.saved ?? fields).sort(),
+      // The merged values, so a one-language call can be seen to have kept the
+      // other language rather than merely claimed to.
+      saved: outcome.saved,
       ...(collection.summary ?? {}),
     },
   }
@@ -430,7 +453,11 @@ export async function updateCategorySeo(
     throw new McpValidationError('INVALID_REQUEST', ['id is required.'])
   }
   if (Object.keys(rawFields).length === 0) {
-    throw new McpValidationError('INVALID_REQUEST', ['No fields to update were supplied.'])
+    throw new McpValidationError('INVALID_REQUEST', [
+      'No fields to update were supplied. Name at least one of ' +
+        `${CATEGORY_WRITABLE_FIELDS.join(', ')}. To clear one, pass null for the field or "" ` +
+        'for a single language — omitting it leaves it unchanged.',
+    ])
   }
 
   const { fields, warnings } = parseFieldPayload(
@@ -444,7 +471,8 @@ export async function updateCategorySeo(
   // permission failure: this tool cannot create a category, and a model that
   // guessed an id should be told the id is wrong rather than that it lacks
   // permission.
-  const category = await getCategoryAdmin(id.trim())
+  const categories = await listCategoriesAdmin()
+  const category = categories.find((entry) => entry.id === id.trim())
   if (!category) {
     throw new McpValidationError('NOT_FOUND', [
       `No category with id "${id}". This tool edits existing categories only — it cannot ` +
@@ -452,6 +480,7 @@ export async function updateCategorySeo(
     ])
   }
 
+  const ancestry = describeCategory(category, indexCategories(categories))
   const before = await getCategoryRawAdmin(id.trim())
 
   const outcome = await updateCategorySeoAdmin(id.trim(), fields, {
@@ -472,7 +501,11 @@ export async function updateCategorySeo(
       contentId: id.trim(),
       contentType: 'category',
       updatedAt: outcome.currentUpdatedAt,
-      errors: ['This category changed since you read it, so nothing was written.'],
+      errors: [
+        'This category changed since you read it, so nothing was written. Somebody edited it ' +
+          'in the admin panel, or an earlier call of yours succeeded. Re-read it with ' +
+          'get_content, merge your change into what is there now, and retry.',
+      ],
     }
   }
 
@@ -481,26 +514,69 @@ export async function updateCategorySeo(
     contentType: 'category',
     contentId: id.trim(),
     actor: ctx.auth.email,
-    changedFields: changedFieldNames(before, fields),
+    changedFields: changedFieldNames(before, outcome.auditShape),
     via: 'mcp',
     requestId: ctx.requestId,
   })
+
+  // After the write, and never allowed to fail it: the content is committed by
+  // this point and a cache flush that throws must not turn a saved edit into an
+  // error the caller will retry.
+  const revalidated = revalidateCategory(ancestry.path)
 
   return {
     ok: true,
     contentId: id.trim(),
     contentType: 'category',
-    url: categoryPublicUrl(String(category.path ?? '')),
+    url: categoryPublicUrl(ancestry.path),
     updatedAt: outcome.updatedAt,
-    warnings,
+    warnings: [
+      ...warnings,
+      ...outcome.warnings,
+      ...(ancestry.hasLivePage
+        ? []
+        : [
+            `This category (or its ancestor "${ancestry.blockedBy}") is disabled, so ` +
+              `${categoryPublicUrl(ancestry.path)} does not serve a page. The text was saved and ` +
+              'will apply as soon as somebody enables it in the admin panel.',
+          ]),
+    ],
     data: {
-      updatedFields: Object.keys(fields).sort(),
-      path: category.path,
+      updatedFields: Object.keys(outcome.saved).sort(),
+      clearedFields: outcome.cleared.sort(),
+      // The values as stored, read back out of the merge rather than re-queried:
+      // this is what the page will render, including the language the call did
+      // not mention.
+      saved: outcome.saved,
+      category: categoryContext(ancestry),
+      revalidated,
       note:
-        'Category structure, visibility, ordering and product assignments are not reachable ' +
-        'through this tool and were not touched.',
+        'Only the fields named above changed; every other field, and the language you did not ' +
+        'supply, is exactly as it was. Category structure, visibility, ordering and product ' +
+        'assignments are not reachable through this tool and were not touched.',
     },
   }
+}
+
+/**
+ * Flush the two collection URLs for a category.
+ *
+ * Mirrors what the admin form does through /api/admin/revalidate. The
+ * navigation tag is deliberately *not* flushed: the nav is built from category
+ * names, levels and order, none of which this tool can change, so purging it
+ * would be a site-wide cache eviction in response to an edit that cannot affect
+ * it.
+ */
+function revalidateCategory(path: string): string[] {
+  const paths = categoryRevalidationPaths(path)
+  for (const target of paths) {
+    try {
+      revalidatePath(target)
+    } catch (error) {
+      console.error('[MCP] revalidatePath failed for', target, error)
+    }
+  }
+  return paths
 }
 
 // ── upload_article_image ───────────────────────────────────────────────────

@@ -208,6 +208,21 @@ test('an off-site canonical URL is refused', () => {
   rejects(() => validateCanonicalUrl('//competitor.test/x', SITE), 'INVALID_REQUEST')
 })
 
+/**
+ * The sanitized value for a language the call supplied.
+ *
+ * `sanitizeLocalizedField` returns a *patch*, so a language the caller did not
+ * mention is absent rather than empty -- that distinction is the whole point of
+ * lib/mcp/field-patch.ts. Reading it through this helper keeps the assertions
+ * about sanitization, and fails loudly if a language that was supplied went
+ * missing on the way out.
+ */
+function lang(result: { he?: string; en?: string }, locale: 'he' | 'en'): string {
+  const value = result[locale]
+  assert.equal(typeof value, 'string', `${locale} was supplied but is missing from the patch`)
+  return value as string
+}
+
 // ── Sanitization ───────────────────────────────────────────────────────────
 
 test('script tags are removed from an article body', () => {
@@ -215,9 +230,9 @@ test('script tags are removed from an article body', () => {
     he: '<p>שלום</p><script>alert(1)</script>',
     en: '<p>Hello</p><script>fetch("//evil.test")</script>',
   })
-  assert.ok(!result.he.includes('<script'))
-  assert.ok(!result.en.includes('<script'))
-  assert.ok(result.he.includes('שלום'), 'Hebrew text must survive sanitization')
+  assert.ok(!lang(result, 'he').includes('<script'))
+  assert.ok(!lang(result, 'en').includes('<script'))
+  assert.ok(lang(result, 'he').includes('שלום'), 'Hebrew text must survive sanitization')
   assert.ok(result.warnings.length > 0, 'a stripped tag must be reported, not silent')
 })
 
@@ -225,52 +240,52 @@ test('event handler attributes are removed', () => {
   const result = sanitizeLocalizedField('content', {
     en: '<img src="x" onerror="alert(1)"><p onclick="steal()">hi</p>',
   })
-  assert.ok(!result.en.toLowerCase().includes('onerror'))
-  assert.ok(!result.en.toLowerCase().includes('onclick'))
+  assert.ok(!lang(result, 'en').toLowerCase().includes('onerror'))
+  assert.ok(!lang(result, 'en').toLowerCase().includes('onclick'))
 })
 
 test('a javascript: link is neutralized', () => {
   const result = sanitizeLocalizedField('content', {
     en: '<p><a href="javascript:alert(1)">click</a></p>',
   })
-  assert.ok(!result.en.toLowerCase().includes('javascript:'))
+  assert.ok(!lang(result, 'en').toLowerCase().includes('javascript:'))
 })
 
 test('a non-YouTube iframe is removed', () => {
   const result = sanitizeLocalizedField('content', {
     en: '<iframe src="https://evil.test/frame"></iframe>',
   })
-  assert.ok(!result.en.includes('evil.test'))
+  assert.ok(!lang(result, 'en').includes('evil.test'))
 })
 
 test('a YouTube embed survives', () => {
   const result = sanitizeLocalizedField('content', {
     en: '<iframe src="https://www.youtube.com/embed/abc123"></iframe>',
   })
-  assert.ok(result.en.includes('youtube.com/embed/abc123'))
+  assert.ok(lang(result, 'en').includes('youtube.com/embed/abc123'))
 })
 
 test('markup in an excerpt is flattened to text, not escaped into the meta tag', () => {
   const result = sanitizeLocalizedField('excerpt', {
     he: '<p>תקציר <strong>מודגש</strong></p>',
   })
-  assert.ok(!result.he.includes('<'), 'an excerpt renders into a meta attribute')
-  assert.ok(result.he.includes('תקציר'))
+  assert.ok(!lang(result, 'he').includes('<'), 'an excerpt renders into a meta attribute')
+  assert.ok(lang(result, 'he').includes('תקציר'))
 })
 
 test('a title keeps inline emphasis but loses block structure', () => {
   const result = sanitizeLocalizedField('title', { en: '<p>Winter <strong>Boots</strong></p>' })
-  assert.ok(result.en.includes('<strong>'))
-  assert.ok(!result.en.startsWith('<p>'), 'the title is rendered inside an h1')
+  assert.ok(lang(result, 'en').includes('<strong>'))
+  assert.ok(!lang(result, 'en').startsWith('<p>'), 'the title is rendered inside an h1')
 })
 
 test('seoContent is sanitized as rich HTML, like an article body', () => {
   const result = sanitizeLocalizedField('seoContent', {
     he: '<h2>כותרת</h2><script>x</script><ul><li>פריט</li></ul>',
   })
-  assert.ok(result.he.includes('<h2>'))
-  assert.ok(result.he.includes('<li>'))
-  assert.ok(!result.he.includes('<script'))
+  assert.ok(lang(result, 'he').includes('<h2>'))
+  assert.ok(lang(result, 'he').includes('<li>'))
+  assert.ok(!lang(result, 'he').includes('<script'))
 })
 
 test('ordinary content produces no spurious warnings', () => {
@@ -349,6 +364,73 @@ test('every allowlisted field has a validator', () => {
     const { fields } = parseFieldPayload(probe, BLOG_WRITABLE_FIELDS, 'probe', SITE)
     assert.ok(field in fields, `${field} produced no output — missing validator`)
   }
+})
+
+test('every writable category field has a validator, and accepts a clear', () => {
+  // The category half of the same drift guard, plus the clearing contract:
+  // every editable field must be settable *and* clearable, or "delete SEO
+  // content" is only half implemented.
+  for (const field of CATEGORY_WRITABLE_FIELDS) {
+    const set: Record<string, unknown> =
+      field === 'image' ? { image: MEDIA('content/news/a.webp') } : { [field]: { he: 'א', en: 'A' } }
+    assert.ok(
+      field in parseFieldPayload(set, CATEGORY_WRITABLE_FIELDS, 'probe', SITE).fields,
+      `${field} produced no output — missing validator`
+    )
+
+    const cleared = parseFieldPayload(
+      { [field]: null },
+      CATEGORY_WRITABLE_FIELDS,
+      'probe',
+      SITE
+    ).fields
+    assert.ok(field in cleared, `${field} cannot be cleared`)
+  }
+})
+
+test('the H1 override is accepted and flattened to plain text', () => {
+  // pageHeading renders inside the <h1> as text, so markup in it would show as
+  // literal angle brackets.
+  const { fields } = parseFieldPayload(
+    { pageHeading: { he: '<p>מגפיים <strong>לנשים</strong></p>' } },
+    CATEGORY_WRITABLE_FIELDS,
+    'probe',
+    SITE
+  )
+  const value = fields.pageHeading as { he: string }
+  assert.equal(value.he, 'מגפיים לנשים')
+})
+
+test('a localized field accepts null for one language without rejecting the call', () => {
+  // A model told to clear English will send null at least as often as "". The
+  // old schema refused it as the wrong type, which reads as "this cannot be
+  // cleared" rather than "spell it differently".
+  const { fields } = parseFieldPayload(
+    { seoTitle: { he: 'כותרת', en: null } },
+    CATEGORY_WRITABLE_FIELDS,
+    'probe',
+    SITE
+  )
+  const value = fields.seoTitle as { he: string; en: string }
+  assert.equal(value.he, 'כותרת')
+  assert.equal(value.en, '')
+})
+
+test('a localized field still refuses an unknown language key', () => {
+  rejects(
+    () => parseFieldPayload({ seoTitle: { he: 'x', fr: 'y' } }, CATEGORY_WRITABLE_FIELDS, 'c', SITE),
+    'VALIDATION_FAILED'
+  )
+})
+
+test('a cleared SEO field raises no length advice', () => {
+  const { warnings } = parseFieldPayload(
+    { seoTitle: null, seoDescription: { en: '' } },
+    CATEGORY_WRITABLE_FIELDS,
+    'c',
+    SITE
+  )
+  assert.deepEqual(warnings, [])
 })
 
 // ── Readiness to publish ───────────────────────────────────────────────────

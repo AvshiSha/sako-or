@@ -6,9 +6,21 @@ import {
   MCP_CONTENT_TYPES,
   type McpContentType,
 } from '@/lib/mcp/field-allowlist'
+import {
+  CATEGORY_SEO_FIELD_DOCS,
+  CATEGORY_SEO_FIELD_ORDER,
+  CATEGORY_WRITE_SEMANTICS,
+} from '@/lib/mcp/category-seo-fields'
+import {
+  categoryContext,
+  categoryMatches,
+  describeCategory,
+  indexCategories,
+} from '@/lib/mcp/category-tree'
+import { isFieldValueEmpty, readLocalizedValue } from '@/lib/mcp/field-patch'
 import { McpValidationError } from '@/lib/mcp/validation'
 import { getArticleAdmin } from '@/lib/server/blog-mutations'
-import { getCategoryAdmin, listCategoriesAdmin, toIsoString } from '@/lib/server/category-seo-mutations'
+import { listCategoriesAdmin, toIsoString } from '@/lib/server/category-seo-mutations'
 import { adminDb } from '@/lib/firebase-admin'
 import { cmsHtmlToPlainText } from '@/lib/cms-html-cleanup'
 import type { McpToolResult } from '@/lib/mcp/responses'
@@ -30,7 +42,17 @@ import {
  */
 
 const BLOG_COLLECTION = 'blogArticles'
-const MAX_SEARCH_RESULTS = 25
+/**
+ * Enough for every category in one call.
+ *
+ * There are 38 categories across the three levels, so a cap of 25 meant
+ * "show me every category so I can see which ones still need copy" -- the
+ * natural first request of an SEO audit -- came back silently short of a third
+ * of the tree. The cap stays, because an unbounded result set is how a browse
+ * tool becomes an export tool, but it sits above the size of the thing being
+ * browsed.
+ */
+const MAX_SEARCH_RESULTS = 50
 
 export interface SearchHit {
   contentId: string
@@ -41,6 +63,10 @@ export interface SearchHit {
   path?: string
   url: string
   updatedAt: string
+  /** Categories only: where it sits, which is how two same-named pages are told apart. */
+  category?: Record<string, unknown>
+  /** Categories only: which SEO fields already hold text, per language. */
+  seoFilled?: Record<string, string>
 }
 
 function parseTypes(raw: unknown): McpContentType[] {
@@ -67,10 +93,36 @@ function matches(query: string, ...candidates: (string | undefined)[]): boolean 
   return candidates.some((value) => value && value.toLowerCase().includes(needle))
 }
 
+/**
+ * Which of a category's SEO fields are already written, per language.
+ *
+ * A one-line answer to the question a specialist actually opens a search with
+ * -- "which of these pages still need copy?" -- without returning every field's
+ * text for every hit. `he+en`, `he`, `en` or absent, so a scan of the results
+ * shows the gaps.
+ */
+function seoCoverage(category: Record<string, unknown>): Record<string, string> {
+  const filled: Record<string, string> = {}
+  for (const field of CATEGORY_SEO_FIELD_ORDER) {
+    const value = category[field]
+    if (field === 'image') {
+      if (typeof value === 'string' && value.trim()) filled[field] = 'set'
+      continue
+    }
+    const { value: pair } = readLocalizedValue(value)
+    const languages = (['he', 'en'] as const).filter(
+      (locale) => !isFieldValueEmpty(field, pair[locale])
+    )
+    if (languages.length > 0) filled[field] = languages.join('+')
+  }
+  return filled
+}
+
 export async function searchContent(input: Record<string, unknown>): Promise<McpToolResult> {
   const query = typeof input.query === 'string' ? input.query.trim() : ''
   const types = parseTypes(input.contentTypes)
   const statusFilter = typeof input.status === 'string' ? input.status : undefined
+  const levelFilter = parseLevelFilter(input.level)
 
   if (statusFilter && !['draft', 'scheduled', 'published'].includes(statusFilter)) {
     throw new McpValidationError('INVALID_REQUEST', [
@@ -116,26 +168,38 @@ export async function searchContent(input: Record<string, unknown>): Promise<Mcp
     }
   }
 
+  let categoryTotal = 0
+
   if (types.includes('category') && hits.length < MAX_SEARCH_RESULTS) {
     const categories = await listCategoriesAdmin()
-    for (const category of categories) {
-      const nameHe = String(category.name?.he ?? '')
-      const nameEn = String(category.name?.en ?? '')
-      const path = String(category.path ?? '')
+    const byId = indexCategories(categories)
 
-      if (!matches(query, nameHe, nameEn, path)) continue
+    // Sorted by path so the three levels of one branch arrive together and a
+    // reader can see the tree in the result rather than reassembling it.
+    const matched = categories
+      .filter((category) => categoryMatches(category, query))
+      .map((category) => ({ category, ancestry: describeCategory(category, byId) }))
+      .filter(({ ancestry }) => levelFilter === undefined || ancestry.level === levelFilter)
+      .sort((a, b) => a.ancestry.path.localeCompare(b.ancestry.path))
 
+    categoryTotal = matched.length
+
+    for (const { category, ancestry } of matched) {
       hits.push({
         contentId: category.id,
         contentType: 'category',
-        title: nameHe || nameEn || path,
-        path,
-        url: categoryPublicUrl(path),
+        title: ancestry.name.he || ancestry.name.en || ancestry.path,
+        path: ancestry.path,
+        url: categoryPublicUrl(ancestry.path),
         updatedAt: toIsoString(category.updatedAt),
+        category: categoryContext(ancestry),
+        seoFilled: seoCoverage(category as unknown as Record<string, unknown>),
       })
       if (hits.length >= MAX_SEARCH_RESULTS) break
     }
   }
+
+  const categoryHits = hits.filter((hit) => hit.contentType === 'category').length
 
   return {
     ok: true,
@@ -143,8 +207,37 @@ export async function searchContent(input: Record<string, unknown>): Promise<Mcp
       count: hits.length,
       truncated: hits.length >= MAX_SEARCH_RESULTS,
       results: hits,
+      ...(categoryHits > 0
+        ? {
+            categoryUsage:
+              'Categories exist at three levels: 0 = category (women), 1 = subcategory ' +
+              '(women/shoes), 2 = sub-subcategory (women/shoes/boots). Names repeat across the ' +
+              'tree — several outlet pages share a name with their full-price twin — so pick the ' +
+              'id by `category.breadcrumb` or `category.path`, never by name alone. ' +
+              '`seoFilled` says which languages already hold copy. ' +
+              'Pass the contentId to get_content for the full editable settings.',
+          }
+        : {}),
+      ...(categoryTotal > categoryHits
+        ? {
+            note:
+              `${categoryTotal} categories matched; ${categoryHits} are listed. Narrow the query, ` +
+              'or pass `level` to see one level at a time.',
+          }
+        : {}),
     },
   }
+}
+
+/** `level` narrows a category search to one tier of the tree. */
+function parseLevelFilter(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'number' || ![0, 1, 2].includes(raw)) {
+    throw new McpValidationError('INVALID_REQUEST', [
+      'level must be 0 (category), 1 (subcategory) or 2 (sub-subcategory).',
+    ])
+  }
+  return raw
 }
 
 /**
@@ -268,31 +361,95 @@ export async function getContent(input: Record<string, unknown>): Promise<McpToo
     }
   }
 
-  const category = await getCategoryAdmin(contentId.trim())
+  // The whole collection, because the hierarchy block needs the ancestors and
+  // listCategoriesAdmin is the one read the rest of this integration already
+  // does for the same reason. One read either way.
+  const categories = await listCategoriesAdmin()
+  const category = categories.find((entry) => entry.id === contentId.trim())
   if (!category) {
     throw new McpValidationError('NOT_FOUND', [
-      `No category with id "${contentId}". Use search_content to find it.`,
+      `No category with id "${contentId}". Use search_content to find it — ids are not ` +
+        'guessable, and the id is not the slug in the URL.',
     ])
   }
 
+  const raw = category as unknown as Record<string, unknown>
+  const ancestry = describeCategory(category, indexCategories(categories))
+
   const projected: Record<string, unknown> = {}
   for (const field of allowed) {
-    const value = (category as unknown as Record<string, unknown>)[field]
+    const value = raw[field]
     if (value === undefined) continue
     projected[field] = field === 'updatedAt' ? toIsoString(value) : value
   }
+
+  /**
+   * Every editable field, present or not, with its current value.
+   *
+   * `fields` above is a projection of what the document happens to hold, so an
+   * unwritten field is simply absent from it -- and an absent key reads to a
+   * model as "this integration cannot see that field", which is what sends an
+   * editor back to the admin panel. This block is the complete editable
+   * surface instead: one entry per writable field, `null` where nothing has
+   * been written, plus what the field does and what the page falls back to once
+   * it is empty.
+   */
+  const editable = CATEGORY_SEO_FIELD_DOCS.map((doc) => {
+    const stored = raw[doc.field]
+
+    if (doc.kind === 'media-url') {
+      const url = typeof stored === 'string' && stored.trim() ? stored : null
+      return {
+        field: doc.field,
+        kind: doc.kind,
+        current: url,
+        isSet: url !== null,
+        rendersAs: doc.rendersAs,
+        fallbackWhenEmpty: doc.fallbackWhenEmpty,
+      }
+    }
+
+    // `null` rather than `{ he: '', en: '' }` for a field nobody has written,
+    // so "never authored" and "authored and then emptied" stay tellable apart.
+    const current = stored === undefined ? null : readLocalizedValue(stored).value
+
+    return {
+      field: doc.field,
+      kind: doc.kind,
+      current,
+      isSet:
+        current !== null &&
+        (!isFieldValueEmpty(doc.field, current.he) || !isFieldValueEmpty(doc.field, current.en)),
+      rendersAs: doc.rendersAs,
+      fallbackWhenEmpty: doc.fallbackWhenEmpty,
+      ...(doc.lengthGuidance ? { lengthGuidance: doc.lengthGuidance } : {}),
+    }
+  })
 
   return {
     ok: true,
     contentId: category.id,
     contentType,
-    url: categoryPublicUrl(String(category.path ?? '')),
+    url: categoryPublicUrl(ancestry.path),
     updatedAt: toIsoString(category.updatedAt),
+    warnings: ancestry.hasLivePage
+      ? []
+      : [
+          `This category (or its ancestor "${ancestry.blockedBy}") is disabled, so its URL does ` +
+            'not serve a page. SEO text can still be written and will apply if it is enabled.',
+        ],
     data: {
       fields: projected,
+      category: categoryContext(ancestry),
+      editableFields: editable,
+      writeSemantics: CATEGORY_WRITE_SEMANTICS,
       // Named explicitly so the model does not try to write them and get a
       // FORBIDDEN_FIELD it has to learn from.
       readOnlyFields: ['id', 'name', 'slug', 'path', 'level', 'updatedAt'],
+      usage:
+        'Pass contentId as `id` to update_category_seo, with this updatedAt as ' +
+        'expectedUpdatedAt. Only the fields you name change; within a field, only the ' +
+        'languages you name change.',
     },
   }
 }

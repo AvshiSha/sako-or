@@ -118,6 +118,11 @@ export const BLOG_WRITABLE_FIELDS = Object.freeze([
  * structural or commercial is absent: `isEnabled`, `sortOrder`, `parentId`, and
  * the separate categoryMerchandising and banners documents are not reachable
  * through any tool here.
+ *
+ * (`parentId` and whether the branch is enabled *are* described back to the
+ * caller, as derived hierarchy context outside `fields` -- see
+ * lib/mcp/category-tree.ts. They are not readable *fields*, because reading a
+ * field is the first half of writing one and neither may be written.)
  */
 export const CATEGORY_READABLE_FIELDS = Object.freeze([
   'id',
@@ -125,6 +130,7 @@ export const CATEGORY_READABLE_FIELDS = Object.freeze([
   'slug',
   'path',
   'level',
+  'pageHeading',
   'contentTitle',
   'seoTitle',
   'seoDescription',
@@ -135,8 +141,15 @@ export const CATEGORY_READABLE_FIELDS = Object.freeze([
 ] as const)
 
 /**
- * Category fields the integration may write: the six agreed editorial/SEO
- * fields and nothing else.
+ * Category fields the integration may write: the seven editorial/SEO fields the
+ * admin category form exposes, and nothing else.
+ *
+ * `pageHeading` was the one the admin form had and this did not. It is the
+ * visible H1 override (lib/collection-heading.ts), which is the strongest
+ * on-page signal there is for the phrase a collection page ranks for and the
+ * fallback the `<title>` is composed from -- so a specialist who could set
+ * `seoTitle` but not `pageHeading` could make the title and the heading of a
+ * page disagree and had no way to fix the heading.
  *
  * `image` is additionally constrained at validation time to a URL inside the
  * content-media prefix, so this cannot be used to point a category's social
@@ -148,6 +161,7 @@ export const CATEGORY_READABLE_FIELDS = Object.freeze([
  * which products are in it.
  */
 export const CATEGORY_WRITABLE_FIELDS = Object.freeze([
+  'pageHeading',
   'contentTitle',
   'seoTitle',
   'seoDescription',
@@ -173,6 +187,7 @@ export const LOCALIZED_FIELDS = Object.freeze([
   'seoDescription',
   'ogTitle',
   'ogDescription',
+  'pageHeading',
   'contentTitle',
   'seoContent',
   'name',

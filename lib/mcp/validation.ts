@@ -7,6 +7,12 @@ import {
   STORAGE_HOST,
   isLocalizedField,
 } from '@/lib/mcp/field-allowlist'
+import {
+  CLEAR_FIELD_PATCH,
+  isFieldPatch,
+  localizedFieldPatch,
+  type LocalizedFieldPatch,
+} from '@/lib/mcp/field-patch'
 import { cmsHtmlToPlainText } from '@/lib/cms-html-cleanup'
 import { sanitizeCmsHtml, stripInlineBlockWrapper } from '@/lib/sanitize-html'
 import {
@@ -76,15 +82,25 @@ export function rejectUnknownFields(
   )
 }
 
-/** A {he, en} pair. Both halves optional so a caller can fill one language at a time. */
+/**
+ * A patch over a {he, en} pair.
+ *
+ * Each half is optional *and* nullable, and the three states are distinct:
+ * absent means "leave that language alone", `null` and `""` both mean "clear
+ * that language", and a string sets it. Making `null` acceptable matters
+ * because a model asked to clear English will send `null` at least as often as
+ * `""`, and the old schema rejected it as the wrong type -- which reads as "you
+ * cannot clear this" rather than "spell it differently".
+ */
 const localizedSchema = z
   .object({
-    he: z.string().max(100_000).optional(),
-    en: z.string().max(100_000).optional(),
+    he: z.string().max(100_000).nullable().optional(),
+    en: z.string().max(100_000).nullable().optional(),
   })
   .strict()
   .refine((value) => value.he !== undefined || value.en !== undefined, {
-    message: 'Provide at least one of "he" or "en".',
+    message:
+      'Provide at least one of "he" or "en". Pass null as the whole field to clear both languages.',
   })
 
 export type LocalizedInput = z.infer<typeof localizedSchema>
@@ -315,10 +331,14 @@ export function validateCanonicalUrl(value: unknown, siteUrl: string): string {
 export function sanitizeLocalizedField(
   field: string,
   value: LocalizedInput
-): { he: string; en: string; warnings: string[] } {
+): { he?: string; en?: string; warnings: string[] } {
   const warnings: string[] = []
 
-  const apply = (raw: string | undefined, locale: 'he' | 'en'): string => {
+  const apply = (raw: string | null | undefined, locale: 'he' | 'en'): string | undefined => {
+    // Absent and cleared are not the same thing and must not collapse here:
+    // `undefined` propagates as "this language was not mentioned", `null` and
+    // `''` both become the empty string, which is a clear.
+    if (raw === undefined) return undefined
     const input = raw ?? ''
     if (!input) return ''
 
@@ -342,7 +362,14 @@ export function sanitizeLocalizedField(
     return output
   }
 
-  return { he: apply(value.he, 'he'), en: apply(value.en, 'en'), warnings }
+  const he = apply(value.he, 'he')
+  const en = apply(value.en, 'en')
+
+  return {
+    ...(he !== undefined ? { he } : {}),
+    ...(en !== undefined ? { en } : {}),
+    warnings,
+  }
 }
 
 /**
@@ -369,10 +396,26 @@ function hadStrippedMarkup(input: string, output: string): boolean {
   return false
 }
 
+/**
+ * The language values inside a localized patch, for the length advice.
+ *
+ * A `clear` patch and a patch that only names the other language both come back
+ * as nothing to measure, which is right: there is no length to advise on for a
+ * value that is being removed.
+ */
+function asLocalizedPatchValues(
+  value: unknown
+): { he?: string | null; en?: string | null } | undefined {
+  if (!isFieldPatch(value)) return undefined
+  if (value.__mcpFieldPatch !== 'localized') return undefined
+  const patch = value as LocalizedFieldPatch
+  return { he: patch.he, en: patch.en }
+}
+
 /** Non-blocking SEO length advice, reported as warnings rather than refusals. */
 export function seoLengthWarnings(fields: {
-  seoTitle?: { he: string; en: string }
-  seoDescription?: { he: string; en: string }
+  seoTitle?: { he?: string | null; en?: string | null }
+  seoDescription?: { he?: string | null; en?: string | null }
 }): string[] {
   const warnings: string[] = []
 
@@ -406,6 +449,11 @@ export function seoLengthWarnings(fields: {
  * forbidden field must be rejected before anything looks at its value, so a
  * malformed forbidden field reports "you may not set this" rather than a shape
  * complaint that implies it would be accepted if formatted correctly.
+ *
+ * Localized fields come out as *patches*, not values -- see
+ * lib/mcp/field-patch.ts for why, and for where they are merged. Nothing in
+ * this function reads the stored document: it stays pure so the whole
+ * validation surface is testable without a database.
  */
 export function parseFieldPayload(
   payload: Record<string, unknown>,
@@ -423,17 +471,24 @@ export function parseFieldPayload(
     if (raw === undefined) continue
 
     if (isLocalizedField(key)) {
+      // `null` for the whole field is the documented way to remove it in both
+      // languages, mirroring the admin form's deleteField().
+      if (raw === null) {
+        fields[key] = CLEAR_FIELD_PATCH
+        continue
+      }
       const parsed = localizedSchema.safeParse(raw)
       if (!parsed.success) {
         errors.push(
-          `${key} must be an object like { "he": "...", "en": "..." } with at least one language: ` +
+          `${key} must be an object like { "he": "...", "en": "..." } with at least one language, ` +
+            'or null to clear both: ' +
             parsed.error.issues.map((i) => i.message).join('; ')
         )
         continue
       }
       const sanitized = sanitizeLocalizedField(key, parsed.data)
       warnings.push(...sanitized.warnings)
-      fields[key] = { he: sanitized.he, en: sanitized.en }
+      fields[key] = localizedFieldPatch({ he: sanitized.he, en: sanitized.en })
       continue
     }
 
@@ -444,6 +499,12 @@ export function parseFieldPayload(
       case 'featuredImage':
       case 'ogImage':
       case 'image':
+        // An image field is one URL, so clearing it has no per-language half:
+        // null or "" removes it.
+        if (raw === null || raw === '') {
+          fields[key] = CLEAR_FIELD_PATCH
+          break
+        }
         fields[key] = validateContentMediaUrl(raw, key)
         break
       case 'canonicalUrl':
@@ -468,8 +529,8 @@ export function parseFieldPayload(
 
   warnings.push(
     ...seoLengthWarnings({
-      seoTitle: fields.seoTitle as { he: string; en: string } | undefined,
-      seoDescription: fields.seoDescription as { he: string; en: string } | undefined,
+      seoTitle: asLocalizedPatchValues(fields.seoTitle),
+      seoDescription: asLocalizedPatchValues(fields.seoDescription),
     })
   )
 

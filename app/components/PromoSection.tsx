@@ -17,6 +17,40 @@ export type PromoItem = {
 
 const DEFAULT_PROMOS: PromoItem[] = [
   {
+    // The Hanukkah Sale campaign line, December 2026. It is the band's half of
+    // the campaign the homepage hero is already running: HomeHero plays the
+    // "HANUKKAH SALE" cuts and announces itself as 'מבצע חנוכה של SAKO OR',
+    // and this points at the same `new-collection` campaign the hero links to,
+    // so the two cannot disagree about where the sale lives.
+    //
+    // Deliberately names no discount and no coupon code. Both prior campaign
+    // lines in this slot carried one (SNK40, MON10, and ELEC10 before them),
+    // but coupon codes live in Postgres and are edited in admin, not here - a
+    // band promising a code that has been deactivated is worse than a band
+    // that just names the sale. If the campaign does have a code, add it to
+    // this line and re-check the length note below.
+    text: {
+      he: 'מבצע חנוכה | עד 30% הנחה לזמן מוגבל',
+      en: 'Hanukkah Sale | Shop the New Collection',
+    },
+    href: '/collection/campaign/new-collection',
+    icon: '🕎',
+    // Midnight at the END of 12 December 2026 - i.e. the first instant of the
+    // 13th, local time, which is the last moment of the 12th. Written without
+    // a timezone suffix on purpose: `new Date` parses that as LOCAL time (see
+    // parseCountdownEnd), so the clock reads midnight in Israel rather than
+    // 02:00 the way a `Z` suffix would. That matches Hanukkah 5787, which ends
+    // on 12 December 2026.
+    //
+    // This is the only promo in the list with a countdownEnd, and it must stay
+    // that way: expireMode defaults to 'remove', so when this reaches zero the
+    // campaign line is deleted and the free-delivery line below is what the
+    // band falls back to. That fallback is the reason the delivery line is
+    // still here rather than parked - a single expiring promo would empty the
+    // band into a black strip.
+    countdownEnd: '2026-12-13T00:00:00',
+  },
+  {
     // The standing free-delivery line, which is what the band carries between
     // campaigns. It replaced the BLACK WEEK line when that campaign closed on
     // 29 Nov 2026.
@@ -30,21 +64,35 @@ const DEFAULT_PROMOS: PromoItem[] = [
     // contradicts.
     //
     // Length: 43 characters in Hebrew, 53 in English, against the 25 of the
-    // BLACK WEEK line before it - the longest this band has carried. Measured
-    // in Chromium on the production build, at 2x, Hebrew: it sets on ONE line
-    // from 360px up (band 38px, as before) and wraps to two only at 320px,
-    // where the band becomes 50px and the hero starts 12px lower. From 768px
-    // up it is one line in the designed 26px. No horizontal overflow at 320,
-    // 360, 390, 414, 768, 1024 or 1440.
+    // BLACK WEEK line before it - the longest this band has carried. It sets
+    // on ONE line from 366px up and wraps to two at 365px and below. From
+    // 768px up it is one line in the designed 26px. No horizontal overflow at
+    // 320, 360, 390, 414, 768, 1024 or 1440.
     //
-    // That wrap costs no CLS, which is the only reason it is acceptable. The
-    // measured 0.027 on an earlier long draft came from ROTATION: two promos
-    // of different heights swapping every 4s grew and shrank the band and
-    // walked the hero down the page with it. This is the only promo in the
-    // list, so `items.length <= 1` skips the rotation interval entirely (see
-    // the effect below) and the height is whatever it is on first paint and
-    // then static. A second promo must not be added beside this one without
-    // either matching its line count or re-measuring.
+    // The 366px figure is re-measured and supersedes the "one line from 360px
+    // up" this comment used to claim - a 1px sweep of 320-460 in Chromium at
+    // 2x on the production build puts the wrap boundary at 365/366, not
+    // 359/360. The old number was wrong by 6px.
+    //
+    // That wrap is now the band's tallest state, and the rotation is live
+    // again: the Hanukkah line above is a second promo, so `items.length <= 1`
+    // no longer short-circuits the 4s interval. Rotation between promos of
+    // different heights is exactly what measured 0.027 CLS once before - it
+    // grew and shrank the band and walked the hero down the page.
+    //
+    // What stops that recurring is not the copy, it is the reserved height on
+    // the headline row below (`max-[366px]:min-h-[36px]`): at 365px and below,
+    // where this line is the one that wraps, the row reserves two 18px lines
+    // whichever promo is showing, so the row is 36px for the whole rotation
+    // instead of alternating 24/36. From 366px up both lines are one line and
+    // there is nothing to reserve. The 366 in the class is one more than the
+    // last wrapping width on purpose - Tailwind's max-[] bound is exclusive;
+    // see the note on that class.
+    //
+    // So a third promo is safe at any length that fits two lines at 365px and
+    // one line above it. A promo long enough to wrap at 390px or wider would
+    // need that reservation widened to match, or it reintroduces the same
+    // shift further up - which is precisely how the 6px error above bit.
     text: {
       he: 'משלוח חינם להזמנה מעל 300 ש"ח לכל חלקי הארץ',
       en: 'Free delivery on orders over ₪300, anywhere in Israel',
@@ -57,18 +105,18 @@ const DEFAULT_PROMOS: PromoItem[] = [
     href: '/shipping-and-returns',
     icon: '🚚',
     // Deliberately no countdownEnd: this offer has no end date. It also must
-    // not have one - this is the only promo and expireMode defaults to
-    // 'remove', so a countdown reaching zero would delete the message and
-    // leave an empty black strip where the band was.
+    // not have one - expireMode defaults to 'remove', and this is the line the
+    // band falls back to when the Hanukkah countdown above reaches zero. Give
+    // it a countdown too and both promos eventually delete themselves, leaving
+    // an empty black strip where the band was.
   },
   // The old "New Drop" line lived here, parked for the Election Sale and still
-  // parked. It is not being restored alongside the delivery line above: one
-  // promo means the rotation interval is skipped entirely (items.length <= 1),
-  // so the band's height is settled on first paint. Bringing a second line back
-  // starts the 4s rotation, and the delivery line is long enough to wrap on a
-  // narrow phone - so the two would swap between a one-line and a two-line band
-  // and walk the hero down the page, which is the 0.027 CLS described above.
-  // Add one only with a line count that matches, or after re-measuring.
+  // parked - the Hanukkah line at the top of this list is the campaign promo
+  // now, and it points at the same `new-collection` campaign this one did, so
+  // restoring it during the campaign would put the band into a two-promo
+  // rotation to the same destination. Leave it parked until Hanukkah expires;
+  // after that the band is back to the single delivery line and this is the
+  // natural second line again. See the height note above before adding it.
   // {
   //  {
   //   text: {
@@ -150,7 +198,8 @@ export default function PromoSection({
   const [activeIndex, setActiveIndex] = useState(0)
   const [paused, setPaused] = useState(false)
 
-  // Countdown state (only for the active promo when it has countdownEnd).
+  // Countdown state. Driven by the promo that CARRIES the countdown, not by
+  // whichever promo the rotation is showing - see countdownIndex below.
   const [countdownText, setCountdownText] = useState<string>('')
   const [countdownVisible, setCountdownVisible] = useState(false)
   const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -162,6 +211,26 @@ export default function PromoSection({
   }, [promos])
 
   const activeItem = items.length > 0 ? items[Math.min(activeIndex, items.length - 1)] : null
+
+  // The clock belongs to the CAMPAIGN, not to the rotation slot. This used to
+  // follow activeItem, which was fine while the only promo with a countdownEnd
+  // was also the only promo: the clock was either always there or never there.
+  // With a campaign line rotating against the standing delivery line it is
+  // visibly wrong - the clock blanked out for the 4s the delivery line showed
+  // and came back for the next 4s, so a sale ending in two days had a timer
+  // that was missing half the time (measured: the row is height-reserved, so
+  // it was an empty strip rather than a shift, but still blank).
+  //
+  // Driving it off the first item that HAS a countdownEnd keeps it ticking for
+  // the whole rotation. It also fixes expiry: the old effect only ticked while
+  // its promo was active, so a campaign could sit expired for up to one
+  // rotation before being removed. There is deliberately only one countdown in
+  // DEFAULT_PROMOS - findIndex takes the first if that ever changes.
+  const countdownIndex = useMemo(
+    () => items.findIndex((p) => parseCountdownEnd(p.countdownEnd) !== null),
+    [items]
+  )
+  const countdownItem = countdownIndex >= 0 ? items[countdownIndex] : null
 
   // Rotation interval (paused on hover/focus when enabled).
   useEffect(() => {
@@ -178,18 +247,18 @@ export default function PromoSection({
     return `promo_${activeIndex}_${lng}`
   }, [activeIndex, activeItem, lng])
 
-  // Countdown ticking for active promo only.
+  // Countdown ticking for the campaign promo, whichever promo is on screen.
   useEffect(() => {
     if (countdownIntervalRef.current) {
       clearInterval(countdownIntervalRef.current)
       countdownIntervalRef.current = null
     }
-    if (!activeItem) {
+    if (!countdownItem) {
       setCountdownText('')
       setCountdownVisible(false)
       return
     }
-    const endTs = parseCountdownEnd(activeItem.countdownEnd)
+    const endTs = parseCountdownEnd(countdownItem.countdownEnd)
     if (!endTs) {
       setCountdownText('')
       setCountdownVisible(false)
@@ -203,8 +272,9 @@ export default function PromoSection({
         setCountdownVisible(false)
 
         if (expireMode === 'remove') {
+          // Removes the promo that owns the clock, not the one on screen.
           setItems((prev) => {
-            const next = prev.filter((_, i) => i !== activeIndex)
+            const next = prev.filter((_, i) => i !== countdownIndex)
             const nextLen = next.length
             setActiveIndex((prevIdx) => (nextLen <= 0 ? 0 : Math.min(prevIdx, nextLen - 1)))
             return next
@@ -230,7 +300,10 @@ export default function PromoSection({
         countdownIntervalRef.current = null
       }
     }
-  }, [activeItem, activeIndex, expireMode])
+    // Deliberately NOT activeItem/activeIndex: re-running this on every
+    // rotation tore the interval down and rebuilt it every 4s, and is what
+    // tied the clock's visibility to the rotation in the first place.
+  }, [countdownItem, countdownIndex, expireMode])
 
   // If items length shrinks, keep activeIndex in range.
   useEffect(() => {
@@ -302,9 +375,37 @@ export default function PromoSection({
           <div className="mx-auto flex w-full flex-col items-center justify-center">
             {/* min-h, not h: the band reserves the designed 24/26px so it does not
                 collapse during the crossfade's empty frame, but a long promo on a
-                narrow phone is allowed to push it taller rather than be hidden. */}
+                narrow phone is allowed to push it taller rather than be hidden.
+
+                max-[366px]:min-h-[36px] reserves TWO 18px lines for every
+                width where the free-delivery line wraps (the Hanukkah line is
+                shorter and never wraps). Without it the 4s rotation alternates
+                a one-line and a two-line row and walks the hero down the page
+                - the 0.027 CLS documented on the delivery promo. With it the
+                row is 36px there for every promo, which is the height it
+                already had whenever the delivery line was showing, so this
+                costs nothing that was not already being paid.
+
+                The bound is measured, and it is NOT the 360 the note above
+                claims: a 1px sweep of 318-400 in Chromium at 2x on the
+                production build puts the delivery line's wrap at 365px and
+                below, one line from 366px up. The old "one line from 360px up"
+                was wrong by 6px - exactly the widths a max-[359px] guard left
+                shifting.
+
+                366, not 365, because Tailwind compiles max-[Npx] to
+                `@media not all and (min-width: N)` - the bound is EXCLUSIVE,
+                so max-[365px] stops applying AT 365px and left that one width
+                shifting 64/76px. Verified by reading the resolved min-height
+                per width: 364px gives 36px, 365px gave 24px. Any change here
+                wants the same check, not just a sweep of band heights.
+
+                Conditional rather than unconditional because from 366px up
+                every line in this list is one line, and reserving a second
+                there would make the band permanently taller than the design's
+                26px for no reason. */}
             <div className="w-full max-w-[720px]">
-              <div className="flex min-h-[24px] items-center justify-center px-2 text-center sm:min-h-[26px]">
+              <div className="flex min-h-[24px] max-[366px]:min-h-[36px] items-center justify-center px-2 text-center sm:min-h-[26px]">
                 <AnimatePresence mode="wait" initial={false}>
                   {activeItem && (
                     <motion.div

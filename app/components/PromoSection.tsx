@@ -17,38 +17,44 @@ export type PromoItem = {
 
 const DEFAULT_PROMOS: PromoItem[] = [
   {
-    // The Hanukkah Sale campaign line, December 2026. It is the band's half of
-    // the campaign the homepage hero is already running: HomeHero plays the
-    // "HANUKKAH SALE" cuts and announces itself as 'מבצע חנוכה של SAKO OR',
-    // and this points at the same `new-collection` campaign the hero links to,
-    // so the two cannot disagree about where the sale lives.
+    // The Winter Sale campaign line, December 2026. It is the band's half of
+    // the campaign the homepage hero is already running: HomeHero shows the
+    // "Winter Sale / dropping now" artwork and announces itself as
+    // 'מבצע החורף של SAKO OR', and this points at the same `new-collection`
+    // campaign the hero links to, so the two cannot disagree about where the
+    // sale lives. It replaced the Hanukkah line when that festival ended on
+    // 12 December 2026.
     //
-    // Deliberately names no discount and no coupon code. Both prior campaign
-    // lines in this slot carried one (SNK40, MON10, and ELEC10 before them),
-    // but coupon codes live in Postgres and are edited in admin, not here - a
-    // band promising a code that has been deactivated is worse than a band
-    // that just names the sale. If the campaign does have a code, add it to
-    // this line and re-check the length note below.
+    // Deliberately names no discount and no coupon code. Prior campaign lines
+    // in this slot carried one (SNK40, MON10, ELEC10), but coupon codes live
+    // in Postgres and are edited in admin, not here - a band promising a code
+    // that has been deactivated is worse than a band that just names the sale.
+    // The hero artwork names no figure either, so the two agree. If the
+    // campaign does get a code, add it here and re-check the length note below.
     text: {
-      he: 'מבצע חנוכה | עד 30% הנחה לזמן מוגבל',
-      en: 'Hanukkah Sale | Shop the New Collection',
+      he: 'מבצע החורף כאן! הגיע הזמן לפנק את עצמך',
+      en: 'Winter Sale is here! Time to treat yourself',
     },
     href: '/collection/campaign/new-collection',
-    icon: '🕎',
-    // Midnight at the END of 12 December 2026 - i.e. the first instant of the
-    // 13th, local time, which is the last moment of the 12th. Written without
-    // a timezone suffix on purpose: `new Date` parses that as LOCAL time (see
-    // parseCountdownEnd), so the clock reads midnight in Israel rather than
-    // 02:00 the way a `Z` suffix would. That matches Hanukkah 5787, which ends
-    // on 12 December 2026.
+    icon: '❄️',
+    // No countdownEnd, deliberately, and that is a change from the Hanukkah
+    // line this replaces: the sale has no published end date, and a clock is
+    // the one element of this band that cannot be vague.
     //
-    // This is the only promo in the list with a countdownEnd, and it must stay
-    // that way: expireMode defaults to 'remove', so when this reaches zero the
-    // campaign line is deleted and the free-delivery line below is what the
-    // band falls back to. That fallback is the reason the delivery line is
-    // still here rather than parked - a single expiring promo would empty the
-    // band into a black strip.
-    countdownEnd: '2026-12-13T00:00:00',
+    // Two consequences, both of them wanted. `hasAnyCountdown` is now false,
+    // so the whole clock row below is unmounted rather than rendered empty -
+    // the band is back to the single designed headline row at every width.
+    // And with no countdown anywhere in the list, `expireMode: 'remove'` has
+    // nothing to fire on, so this line stays up until it is edited out by
+    // hand. Retiring the campaign means deleting this entry, not waiting for
+    // a timer - and after that the band is a single promo again, which
+    // short-circuits the rotation back to a static free-delivery line.
+    //
+    // Re-adding a clock for a future campaign means putting countdownEnd back
+    // on this item only: the clock is driven by the FIRST item that carries
+    // one (see countdownIndex), and the delivery line below must never get
+    // one - with expireMode 'remove' two expiring promos eventually delete
+    // each other and leave an empty black strip.
   },
   {
     // The standing free-delivery line, which is what the band carries between
@@ -75,8 +81,8 @@ const DEFAULT_PROMOS: PromoItem[] = [
     // 359/360. The old number was wrong by 6px.
     //
     // That wrap is now the band's tallest state, and the rotation is live
-    // again: the Hanukkah line above is a second promo, so `items.length <= 1`
-    // no longer short-circuits the 4s interval. Rotation between promos of
+    // again: the Winter Sale line above is a second promo, so `items.length
+    // <= 1` no longer short-circuits the 4s interval. Rotation between promos of
     // different heights is exactly what measured 0.027 CLS once before - it
     // grew and shrank the band and walked the hero down the page.
     //
@@ -88,6 +94,11 @@ const DEFAULT_PROMOS: PromoItem[] = [
     // there is nothing to reserve. The 366 in the class is one more than the
     // last wrapping width on purpose - Tailwind's max-[] bound is exclusive;
     // see the note on that class.
+    //
+    // This is still the longest line in the list after the December swap: the
+    // Winter Sale line above is 39 characters in Hebrew and 42 in English
+    // against this one's 43 and 53, so this is still the only line that wraps
+    // and the reserved height is still measured off it.
     //
     // So a third promo is safe at any length that fits two lines at 365px and
     // one line above it. A promo long enough to wrap at 390px or wider would
@@ -106,17 +117,19 @@ const DEFAULT_PROMOS: PromoItem[] = [
     icon: '🚚',
     // Deliberately no countdownEnd: this offer has no end date. It also must
     // not have one - expireMode defaults to 'remove', and this is the line the
-    // band falls back to when the Hanukkah countdown above reaches zero. Give
-    // it a countdown too and both promos eventually delete themselves, leaving
-    // an empty black strip where the band was.
+    // band falls back to when a campaign line above it expires. Give it a
+    // countdown too and both promos eventually delete themselves, leaving an
+    // empty black strip where the band was. (Nothing in the list carries a
+    // countdown today; this is the rule for the next campaign that does.)
   },
   // The old "New Drop" line lived here, parked for the Election Sale and still
-  // parked - the Hanukkah line at the top of this list is the campaign promo
+  // parked - the Winter Sale line at the top of this list is the campaign promo
   // now, and it points at the same `new-collection` campaign this one did, so
   // restoring it during the campaign would put the band into a two-promo
-  // rotation to the same destination. Leave it parked until Hanukkah expires;
-  // after that the band is back to the single delivery line and this is the
-  // natural second line again. See the height note above before adding it.
+  // rotation to the same destination. Leave it parked until the Winter Sale
+  // line is removed; after that the band is back to the single delivery line
+  // and this is the natural second line again. See the height note above
+  // before adding it.
   // {
   //  {
   //   text: {
@@ -378,7 +391,7 @@ export default function PromoSection({
                 narrow phone is allowed to push it taller rather than be hidden.
 
                 max-[366px]:min-h-[36px] reserves TWO 18px lines for every
-                width where the free-delivery line wraps (the Hanukkah line is
+                width where the free-delivery line wraps (the Winter Sale line is
                 shorter and never wraps). Without it the 4s rotation alternates
                 a one-line and a two-line row and walks the hero down the page
                 - the 0.027 CLS documented on the delivery promo. With it the

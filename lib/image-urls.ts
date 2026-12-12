@@ -28,6 +28,18 @@ const imageUrlMappings: Record<string, string> = {
   "/images/hero/hanukkah-poster-mobile.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhero%2Fhanukkah-poster-mobile.webp?alt=media&token=5b1ddc14-0d08-4474-9275-18bd4aa0f398",
   "/images/hero/hanukkah-poster-desktop.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhero%2Fhanukkah-poster-desktop.webp?alt=media&token=25d67e9a-a99d-462a-92ec-65e33bc8af53",
   "/images/hero/election-mobile.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhero%2FElection%2FElection_sale_mobile.webp?alt=media&token=f9ffa373-ede9-4c04-9b5d-f0837ae0d621",
+  // "Winter Sale - dropping now" homepage hero stills, December 2026. These
+  // replace the Hanukkah MP4 pair above: the campaign delivered artwork, not
+  // footage, so the hero is back to a <picture> and the two video URLs and the
+  // two posters below are dormant until a campaign ships video again.
+  //
+  // Measured off the delivered files: mobile 1612x2867 (0.5623, i.e. 9:16 to
+  // within a rounding error) and desktop 2100x900 (exactly 7:3). HomeHero's
+  // aspect-ratio boxes are built from those two numbers so neither cut is
+  // cropped - which matters more here than it did for the video, because the
+  // headline is baked into the artwork and runs close to both side edges.
+  "/images/hero/winter-sale-mobile.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fwinter_sale_dec_2026%2Fhome_banner_mobile.webp?alt=media&token=60ae644f-6288-40b5-bdd1-c12625d6bad8",
+  "/images/hero/winter-sale-desktop.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fwinter_sale_dec_2026%2Fhome_banner_desktop.webp?alt=media&token=489ff5f6-9cf8-4a68-b930-6356be1f40e6",
   "/images/hero/main-hero.jpg": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fsummer_Sale_2026_fix_mobile.webp?alt=media&token=35f144d2-4cd8-479b-a2ac-c42cd6d6cf36",
   "/images/hero/bags-hero-poster.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fbags_image_hero_mobile.webp?alt=media&token=d55a6e62-028f-4793-988e-65aa54d63536",
   "home-collection-outlet.webp": "https://firebasestorage.googleapis.com/v0/b/sako-or.firebasestorage.app/o/images%2Fhome_collections%2Foutlet_collection.webp?alt=media&token=403aac3b-fd30-4412-bc84-14836f361038",
@@ -193,7 +205,30 @@ export function getElectionHeroMobileImageUrl(): string {
   return getImageUrl("/images/hero/election-mobile.webp");
 }
 
-/** Homepage mobile hero video (first fold, mobile only). */
+/**
+ * The homepage hero artwork currently on screen (first fold). Named for the
+ * SLOT, not the campaign - same reason the poster getters below were renamed:
+ * the next swap repoints the two mappings and touches nothing else.
+ *
+ * Mobile is 1612x2867 and desktop 2100x900; HomeHero's aspect-ratio boxes are
+ * built from exactly these, so object-cover crops nothing. Changing an asset
+ * means revisiting those constants.
+ */
+export function getHomeHeroMobileImageUrl(): string {
+  return getImageUrl("/images/hero/winter-sale-mobile.webp");
+}
+
+export function getHomeHeroDesktopImageUrl(): string {
+  return getImageUrl("/images/hero/winter-sale-desktop.webp");
+}
+
+/**
+ * Homepage mobile hero video (first fold, mobile only).
+ *
+ * Unused since the December 2026 Winter Sale stills replaced the Hanukkah cuts
+ * - kept, with their mappings, so a video campaign is a one-line swap back in
+ * HomeHero rather than a re-upload.
+ */
 export function getHomeHeroMobileVideoUrl(): string {
   return getVideoUrl("/videos/home-hero-mobile.mp4");
 }

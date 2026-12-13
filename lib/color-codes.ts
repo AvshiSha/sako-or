@@ -43,6 +43,7 @@ export const COLOR_CODE_MAP: Record<string, string> = {
   '21': 'silver',
   '22': 'gold',
   '26': 'pink',
+  '28': 'bronze',
   '29': 'light-blue',
   '30': 'orange',
   '33': 'olive',
